@@ -58,6 +58,8 @@ type BundleDescriptor struct {
 	DeploymentTool DeploymentTool
 }
 
+func (d BundleDescriptor) isLocal() bool { return d.LocalArchive != "" }
+
 // BundleFetcher downloads and verifies bundles. OpenRepository carries the caller's credentials
 // and transport policy for downloads only. Cosign checks signatures with its own registry client,
 // which reads credentials from the Docker config.
@@ -116,7 +118,7 @@ func (f BundleFetcher) FetchBundles(
 	fetched := make(map[BundleType]FetchedBundle)
 	for _, b := range bundles {
 		d := b.descriptor
-		if d.LocalArchive != "" {
+		if d.isLocal() {
 			fmt.Fprintf(diagnostics, "%s bundle %s is unsigned; install is unverified\n", b.bundleType, d.Digest)
 		} else if err := f.Policy.verifySignature(ctx, f.TempDir, d, diagnostics); err != nil {
 			return nil, fmt.Errorf("verify %s bundle %s: %w", b.bundleType, d.Digest, err)
@@ -178,7 +180,7 @@ func (f BundleFetcher) checkDescriptor(d BundleDescriptor) error {
 	case d.Repository != "" && d.LocalArchive != "":
 		return errors.New("expected a repository or a local archive, got both")
 	}
-	if d.LocalArchive != "" {
+	if d.isLocal() {
 		if !filepath.IsAbs(d.LocalArchive) {
 			return fmt.Errorf("local archive path %q must be absolute", d.LocalArchive)
 		}
@@ -212,7 +214,7 @@ func (f BundleFetcher) checkDescriptor(d BundleDescriptor) error {
 }
 
 func (f BundleFetcher) download(ctx context.Context, d BundleDescriptor) ([]byte, error) {
-	if d.LocalArchive != "" {
+	if d.isLocal() {
 		return readLocalArchive(ctx, d.LocalArchive, digest.Digest(d.Digest))
 	}
 	store, err := f.OpenRepository(d.Repository)
@@ -256,6 +258,8 @@ func readLocalArchive(ctx context.Context, path string, pin digest.Digest) ([]by
 	return raw, nil
 }
 
+const trustedRootFile = "key-trusted-root.json"
+
 // emptyTrustedRoot is a Sigstore trusted root with no CA and no transparency log.
 const emptyTrustedRoot = `{"mediaType":"application/vnd.dev.sigstore.trustedroot+json;version=0.1","tlogs":[],"certificateAuthorities":[],"ctlogs":[],"timestampAuthorities":[]}`
 
@@ -270,7 +274,7 @@ func (p SignerPolicy) verifySignature(ctx context.Context, tempDir string, d Bun
 			return fmt.Errorf("create Cosign temporary directory: %w", err)
 		}
 		defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
-		trustedRoot := filepath.Join(dir, "key-trusted-root.json")
+		trustedRoot := filepath.Join(dir, trustedRootFile)
 		if err := os.WriteFile(trustedRoot, []byte(emptyTrustedRoot), 0o600); err != nil {
 			return fmt.Errorf("write Cosign trusted root: %w", err)
 		}
