@@ -295,8 +295,8 @@ func bootstrapSettings() []string {
 	return names
 }
 
-// The bundle variables select the bundles to bootstrap from a site spec file. Each bundle is <registry>/<repository>@sha256:<digest>.
 const (
+	// These two select the bundles to bootstrap from a site spec file. Each bundle is <registry>/<repository>@sha256:<digest>.
 	seedBundleEnv               = "NVKECTL_SEED_BUNDLE"
 	managementPlaneBundleEnv    = "NVKECTL_MANAGEMENT_PLANE_BUNDLE"
 	bundleSignerKeyEnv          = "NVKECTL_BUNDLE_SIGNER_KEY"           // Path of the Cosign public key.
@@ -309,8 +309,8 @@ const capnicoComponent = "capnico"
 // installManifestEnableEnv gates the management plane document, which is a work in progress.
 const installManifestEnableEnv = "NVKECTL_ENABLE_INSTALL_MANIFEST"
 
-// selectedBundles returns the bundles that the bundle variables name. A non-empty selection holds the seed bundle.
-// It is a placeholder until nvkectl reads an install manifest. The variables are subject to change.
+// selectedBundles returns the bundles that the bundle variables name for a site spec file. A non-empty selection holds the seed bundle.
+// The variables are subject to change.
 func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDescriptor, error) {
 	selected := map[installmanifest.BundleType]installmanifest.BundleDescriptor{}
 	for _, bundle := range []struct {
@@ -337,6 +337,20 @@ func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDes
 		return nil, fmt.Errorf("%s must name the Cosign public key that signed the bundles", bundleSignerKeyEnv)
 	}
 	return selected, nil
+}
+
+// managementPlaneDocument returns the bytes of the file at path and whether it holds a management plane document.
+// It reads a regular file only, because the site spec loader reads the file again and a pipe yields its bytes once.
+// The site spec loader reports a file that cannot be read or decoded.
+func managementPlaneDocument(path string) ([]byte, bool) {
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return nil, false
+	}
+	raw, _ := os.ReadFile(path)
+	var document struct {
+		Kind string `yaml:"kind"`
+	}
+	return raw, yaml.Unmarshal(raw, &document) == nil && document.Kind == v1alpha1.ManagementPlaneKind
 }
 
 // loadManagementPlane reads the management plane document in raw, which the file at path holds, and the install manifest it pins.
@@ -419,12 +433,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		selected map[installmanifest.BundleType]installmanifest.BundleDescriptor
 		fileKind = "site spec"
 	)
-	var document struct {
-		Kind string `yaml:"kind"`
-	}
-	// The site spec loader reports a file that cannot be read or decoded.
-	raw, _ := os.ReadFile(opts.siteSpec)
-	isManagementPlane := yaml.Unmarshal(raw, &document) == nil && document.Kind == v1alpha1.ManagementPlaneKind
+	raw, isManagementPlane := managementPlaneDocument(opts.siteSpec)
 	if isManagementPlane {
 		fileKind = "management plane"
 		path, absErr := filepath.Abs(opts.siteSpec)

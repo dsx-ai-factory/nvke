@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -445,6 +446,20 @@ func TestRunBootstrapSiteDryRunValid(t *testing.T) {
 	if err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{siteSpec: path, dryRun: true}); err != nil {
 		t.Fatalf("dry-run of valid site spec returned error: %v", err)
 	}
+}
+
+// A pipe yields its bytes once, so the dry run reads a site spec pipe a single time.
+func TestRunBootstrapSiteDryRunReadsASiteSpecPipeOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sitespec.yaml")
+	require.NoError(t, syscall.Mkfifo(path, 0o600))
+	written := make(chan error, 1)
+	go func() { written <- os.WriteFile(path, []byte(validSiteSpec), 0o600) }()
+
+	var out bytes.Buffer
+	err := runBootstrapSite(t.Context(), &out, &bootstrapSiteOptions{siteSpec: path, dryRun: true})
+	require.NoError(t, err)
+	require.NoError(t, <-written)
+	require.Contains(t, out.String(), "Dry run: site spec is valid.")
 }
 
 // TestRunBootstrapSiteInvalidFailsFast confirms an invalid site spec errors
