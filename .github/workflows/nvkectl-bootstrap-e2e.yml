@@ -11,7 +11,8 @@
 #                 the cluster it runs on and adds nico-sim workers to it
 #                 (TestE2E_SelfAdopt).
 #   nico          cli/e2e/bootstrap/run-nico.sh, `infra.provider: nico`: CAPNICo
-#                 allocates the machines from nico-sim.
+#                 allocates the machines from nico-sim, and they boot from the
+#                 control plane's bootstrap inputs.
 #
 # Separate from the `cli` unit-test lane, which is plain `go test ./...`.
 #
@@ -139,10 +140,10 @@ jobs:
         arch: [amd64, arm64]
         # One job per suite and architecture, so a failure names the suite and
         # the suites do not share a host: each leaves its own images, networks
-        # and several GB of snapshots behind. The release fixture the nico
-        # suite and the provisioned suite's self-adopt workers use is named
-        # for arm64 on both architectures, as the nico-e2e lane's is:
-        # the name is a label, and the nodes are built from the host's own.
+        # and several GB of snapshots behind. The release fixture the
+        # provisioned suite's self-adopt workers use is named for arm64 on both
+        # architectures, as the nico-e2e lane's is: the name is a label, and the
+        # nodes are built from the host's own.
         suite: [provisioned, nico]
         include:
           - arch: amd64

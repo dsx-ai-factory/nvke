@@ -6,6 +6,7 @@ package sitecluster
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -332,7 +333,10 @@ func nicoSiteSpec() *sitespec.SiteSpec {
 				InstanceTypePreference: []openapi_types.UUID{{15: 3}, {15: 6}},
 				VpcPrefixIDs:           []openapi_types.UUID{{15: 4}},
 				SSHKeyGroupIDs:         []openapi_types.UUID{{15: 5}},
-				Release:                "example-os-profile",
+				IpxeScript:             "#!ipxe\nexit\n",
+				BootstrapFiles:         []api.CloudInitFile{{Path: "/etc/example.conf", Content: "example"}},
+				PreBootstrapCommands:   []string{"echo pre"},
+				PostBootstrapCommands:  []string{"echo post"},
 			},
 		},
 	}
@@ -377,8 +381,16 @@ func TestClusterRequest_NicoIsAForgeCluster(t *testing.T) {
 		t.Errorf("instanceTypePreference[0] = %s, want the first listed type to stay first",
 			cp.Nico.InstanceTypePreference[0])
 	}
-	if cp.Nico.Release != "example-os-profile" {
-		t.Errorf("release = %q, want the spec's", cp.Nico.Release)
+	if cp.Nico.IpxeScript != "#!ipxe\nexit\n" {
+		t.Errorf("ipxeScript = %q, want the spec's", cp.Nico.IpxeScript)
+	}
+	if len(cp.Nico.BootstrapFiles) != 1 || cp.Nico.BootstrapFiles[0].Path != "/etc/example.conf" {
+		t.Errorf("bootstrapFiles = %#v, want the spec's", cp.Nico.BootstrapFiles)
+	}
+	if !slices.Equal(cp.Nico.PreBootstrapCommands, []string{"echo pre"}) ||
+		!slices.Equal(cp.Nico.PostBootstrapCommands, []string{"echo post"}) {
+		t.Errorf("pre/postBootstrapCommands = %q / %q, want the spec's",
+			cp.Nico.PreBootstrapCommands, cp.Nico.PostBootstrapCommands)
 	}
 	if cp.SystemReservedMemory != "512Mi" {
 		t.Errorf("systemReservedMemory = %q, want the shared kubelet setting", cp.SystemReservedMemory)

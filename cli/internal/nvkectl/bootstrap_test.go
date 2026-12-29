@@ -54,7 +54,6 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/sitespec"
 	"github.com/dsx-ai-factory/nvke/cli/internal/clients"
 	"github.com/dsx-ai-factory/nvke/cli/internal/config"
-	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath/stackconfig"
 	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile/helmfiletest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy/nvkedeploytest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
@@ -1650,9 +1649,9 @@ func (r leftoverKindRunner) Run(ctx context.Context, env map[string]string, name
 	return r.fakeBootstrapRunner.Run(ctx, env, name, args...)
 }
 
-// nicoSiteSpecFile writes examples/sitespec-nico.yaml with the files it names
-// beside it, and points NVKECTL_NICO_CREDENTIALS at a token file, so the
-// bootstrap checks pass.
+// nicoSiteSpecFile writes examples/sitespec-nico.yaml and points
+// NVKECTL_NICO_CREDENTIALS at a token file beside it, so the bootstrap checks
+// pass.
 func nicoSiteSpecFile(t *testing.T) string {
 	t.Helper()
 	example, err := os.ReadFile("../../examples/sitespec-nico.yaml")
@@ -1667,17 +1666,6 @@ func nicoSiteSpecFile(t *testing.T) string {
 		}
 	}
 	t.Setenv(sitespec.NicoCredentialsEnv, filepath.Join(dir, "nico.token"))
-	t.Setenv(stackconfig.EnvNodeUser, "example-user")
-	t.Setenv(stackconfig.EnvNodePassword, "example-password")
-	if err := os.Mkdir(filepath.Join(dir, "bootstrap-releases"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	const releases = "apiVersion: internal.nvke.nvidia.com/v1\nkind: MachineImage\nmetadata:\n  name: img\n" +
-		"---\napiVersion: internal.nvke.nvidia.com/v1\nkind: ClusterRelease\nmetadata:\n  name: example-ubuntu-24.04-amd64\n" +
-		"spec:\n  machineImageRef:\n    name: img\n"
-	if err := os.WriteFile(filepath.Join(dir, "bootstrap-releases", "r.yaml"), []byte(releases), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	return path
 }
 
@@ -1931,7 +1919,7 @@ func TestRetainedClusterError(t *testing.T) {
 	t.Run("nico", func(t *testing.T) {
 		msg := retainedClusterError(cause, nico, cluster, 30080).Error()
 		for _, want := range []string{
-			"release the NICo instances", "leaves them allocated and unmanaged", "tenant login",
+			"release the NICo instances", "leaves them allocated and unmanaged",
 			"`nvkectl config set-site --name nvkectl-bootstrap --url http://127.0.0.1:30080 --kubeconfig /tmp/kc`",
 			"`nvkectl delete cluster nvke-site`", "nvkectl config use-site",
 		} {
@@ -2515,54 +2503,6 @@ func TestNvkeImages(t *testing.T) {
 	}
 }
 
-// TestCWEDeployConfig_NicoTenantLoginAndReleases: the controller config carries
-// the tenant login, read from NVKECTL_NODE_USER and NVKECTL_NODE_PASSWORD, and the release
-// manifests' path resolved from the site spec, for the nico provider only.
-func TestCWEDeployConfig_NicoTenantLoginAndReleases(t *testing.T) {
-	dir := t.TempDir()
-	for _, name := range []string{"nico.token"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("example-secret\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	inv, err := sitespec.Load(writeSiteSpec(t, validSiteSpec))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg, err := cweDeployConfig(inv, "c", false, "", ""); err != nil || cfg.DGXCTenant != (controllerdeploy.TenantLogin{}) || cfg.ReleasesPath != "" {
-		t.Fatalf("provisioned: %+v, %v; want no tenant login or releases", cfg, err)
-	}
-
-	t.Setenv(sitespec.NicoCredentialsEnv, filepath.Join(dir, "nico.token"))
-	t.Setenv(stackconfig.EnvNodeUser, "example-user")
-	t.Setenv(stackconfig.EnvNodePassword, "example-secret")
-	nico := &sitespec.SiteSpec{
-		Infra: sitespec.Infra{
-			Provider: sitespec.ProviderNico,
-			Nico: &sitespec.NicoInfra{
-				OrgID:    "o",
-				Remote:   &sitespec.NicoRemote{Endpoint: "https://nico.example"},
-				Releases: filepath.Join(dir, "releases"),
-			},
-		},
-	}
-	cfg, err := cweDeployConfig(nico, "c", true, "", "")
-	if err != nil {
-		t.Fatalf("nico: %v", err)
-	}
-	if want := (controllerdeploy.TenantLogin{User: "example-user", Password: "example-secret"}); cfg.DGXCTenant != want {
-		t.Errorf("DGXCTenant = %+v, want %+v", cfg.DGXCTenant, want)
-	}
-	if cfg.ReleasesPath != filepath.Join(dir, "releases") {
-		t.Errorf("ReleasesPath = %q", cfg.ReleasesPath)
-	}
-
-	t.Setenv(stackconfig.EnvNodePassword, "")
-	if _, err := cweDeployConfig(nico, "c", true, "", ""); err == nil || !strings.Contains(err.Error(), stackconfig.EnvNodePassword) {
-		t.Errorf("unset node password: err = %v, want %s", err, stackconfig.EnvNodePassword)
-	}
-}
-
 // TestDumpSiteSpecNamesTheNicoControlPlaneAsDocumented: the block embeds the
 // API's struct, which has json tags only, so the dump has to write the API's
 // camelCase names and leave out what is unset, not yaml.v3's lower-cased ones.
@@ -2576,13 +2516,16 @@ func TestDumpSiteSpecNamesTheNicoControlPlaneAsDocumented(t *testing.T) {
 		t.Fatalf("dumpSiteSpec: %v", err)
 	}
 	out := buf.String()
-	for _, want := range []string{"count: 3", "instanceTypePreference:", "vpcPrefixIDs:", "sshKeyGroupIDs:", "release: example-ubuntu-24.04-amd64"} {
+	for _, want := range []string{"count: 3", "instanceTypePreference:", "vpcPrefixIDs:", "sshKeyGroupIDs:", "ipxeScript:", "preBootstrapCommands:"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the dump lacks %q:\n%s", want, out)
 		}
 	}
 	// The example sets vpcPrefixIDs and no subnetIDs.
-	for _, reject := range []string{"sshkeygroupids", "vpcprefixids", "instancetypepreference", "subnetids", "subnetIDs"} {
+	for _, reject := range []string{
+		"sshkeygroupids", "vpcprefixids", "instancetypepreference", "subnetids", "subnetIDs",
+		"ipxescript", "prebootstrapcommands",
+	} {
 		if strings.Contains(out, reject) {
 			t.Errorf("the dump has %q, which is lower-cased or unset:\n%s", reject, out)
 		}

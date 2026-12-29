@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath/stackconfig"
 	api "github.com/dsx-ai-factory/nvke/controller/api"
 )
 
@@ -979,8 +978,9 @@ infra:
         - 00000000-0000-0000-0000-000000000004
       sshKeyGroupIDs:
         - 00000000-0000-0000-0000-000000000005
-      release: example-os-profile
-    releases: releases
+      ipxeScript: |
+        #!ipxe
+        exit
 cluster:
   controlPlaneVIP: "10.0.0.100"
   k8sVersion: "1.36.8"
@@ -991,35 +991,23 @@ spire:
   externalAddress: 192.0.2.10
 `
 
-// writeNicoTemp writes a site spec and the files it names beside it: a releases
-// directory holding the example-os-profile ClusterRelease and its MachineImage.
-// It also writes a NICo token file, points NVKECTL_NICO_CREDENTIALS at it and
-// sets the node login, as an operator running the bootstrap would.
+// writeNicoTemp writes a site spec and a NICo token file beside it, and points
+// NVKECTL_NICO_CREDENTIALS at the token, as an operator running the bootstrap
+// would.
 func writeNicoTemp(t *testing.T, content string) string {
 	t.Helper()
 	path := writeTemp(t, content)
 	dir := filepath.Dir(path)
-	writeNicoFiles(t, dir, "nico.token", "releases")
+	writeNicoToken(t, dir, "nico.token")
 	t.Setenv(NicoCredentialsEnv, filepath.Join(dir, "nico.token"))
-	t.Setenv(stackconfig.EnvNodeUser, "example-user")
-	t.Setenv(stackconfig.EnvNodePassword, "example-password")
 	return path
 }
 
-// writeNicoFiles writes the files a nico site spec names into dir.
-func writeNicoFiles(t *testing.T, dir, token, releases string) {
+// writeNicoToken writes a NICo token file into dir.
+func writeNicoToken(t *testing.T, dir, token string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, token), []byte("example-token\n"), 0o600); err != nil {
 		t.Fatalf("write %s: %v", token, err)
-	}
-	if err := os.MkdirAll(filepath.Join(dir, releases), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	const docs = "apiVersion: internal.nvke.nvidia.com/v1\nkind: MachineImage\nmetadata:\n  name: example-image\n" +
-		"---\napiVersion: internal.nvke.nvidia.com/v1\nkind: ClusterRelease\nmetadata:\n  name: example-os-profile\n" +
-		"spec:\n  machineImageRef:\n    name: example-image\n"
-	if err := os.WriteFile(filepath.Join(dir, releases, "release.yaml"), []byte(docs), 0o600); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -1060,11 +1048,6 @@ func TestValidate_Infrastructure(t *testing.T) {
 			name:    "nico block with the provisioned provider",
 			mutate:  func(inv *SiteSpec) { inv.Infra.Nico = &NicoInfra{} },
 			wantErr: "infra.nico is only valid with infra.provider",
-		},
-		{
-			name:    "nico without releases",
-			mutate:  func(inv *SiteSpec) { makeNico(inv); inv.Infra.Nico.Releases = "" },
-			wantErr: "infra.nico.releases is required",
 		},
 		{
 			name:    "nico without a remote",
@@ -1145,7 +1128,7 @@ func TestValidate_NicoInfra(t *testing.T) {
 			func(n *NicoInfra) { n.ControlPlane.SubnetIDs = []openapi_types.UUID{id} },
 			"only one of vpcPrefixIDs and subnetIDs",
 		},
-		{"missing release", func(n *NicoInfra) { n.ControlPlane.Release = "" }, "release is required"},
+		{"no ipxeScript", func(n *NicoInfra) { n.ControlPlane.IpxeScript = "" }, "controlPlane.ipxeScript is required"},
 		{"API name with a slash", func(n *NicoInfra) { n.Remote.APIName = "forge/v2" }, "remote.apiName \"forge/v2\" must be a lowercase name"},
 		{"API name in capitals", func(n *NicoInfra) { n.Remote.APIName = "Forge" }, "remote.apiName \"Forge\" must be a lowercase name"},
 	}
@@ -1157,6 +1140,44 @@ func TestValidate_NicoInfra(t *testing.T) {
 			err := inv.Validate()
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("Validate error = %v, want it to contain %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// TestValidate_NicoIpxeScript pins the ipxeScript checks the bootstrap makes
+// before it creates anything.
+func TestValidate_NicoIpxeScript(t *testing.T) {
+	const (
+		firstLine = "controlPlane.ipxeScript must begin with a #!ipxe line of its own"
+		noCommand = "controlPlane.ipxeScript must contain a command after the #!ipxe line"
+	)
+	tests := []struct {
+		name    string
+		script  string
+		wantErr string
+	}{
+		{"ipxeScript with a #!ipxe line", "#!ipxe\nexit\n", ""},
+		{"ipxeScript with CRLF line endings", "#!ipxe\r\nexit\r\n", ""},
+		{"ipxeScript without a #!ipxe line", "echo hi\n", firstLine},
+		{"ipxeScript that is only #!ipxe", "#!ipxe", firstLine},
+		{"ipxeScript with text after #!ipxe on the first line", "#!ipxe echo\n", firstLine},
+		{"ipxeScript with nothing after the #!ipxe line", "#!ipxe\n \n", noCommand},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			inv := minimalValid()
+			makeNico(inv)
+			inv.Infra.Nico.ControlPlane.IpxeScript = tt.script
+			err := inv.Validate()
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("Validate error = %v, want it to contain %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Validate error = %v, want none", err)
 			}
 		})
 	}
@@ -1193,10 +1214,9 @@ func validNico() *NicoInfra {
 				InstanceTypePreference: []openapi_types.UUID{uid(3)},
 				VpcPrefixIDs:           []openapi_types.UUID{uid(4)},
 				SSHKeyGroupIDs:         []openapi_types.UUID{uid(5)},
-				Release:                "example-os-profile",
+				IpxeScript:             "#!ipxe\nexit\n",
 			},
 		},
-		Releases: "releases",
 	}
 }
 
@@ -1218,14 +1238,64 @@ func TestLoad_NicoBlocksAreTheAPIsStructs(t *testing.T) {
 		t.Errorf("infra.nico = %s, want %s", gotJSON, wantJSON)
 	}
 
-	_, err = Load(writeNicoTemp(t, strings.Replace(nicoYAML, "      release: example-os-profile", "      relaese: typo", 1)))
-	if err == nil || !strings.Contains(err.Error(), "relaese") {
+	_, err = Load(writeNicoTemp(t, strings.Replace(nicoYAML, "      ipxeScript: |", "      ipxeSrcipt: |", 1)))
+	if err == nil || !strings.Contains(err.Error(), "ipxesrcipt") {
 		t.Errorf("Load of a misspelled field = %v, want an error naming it", err)
 	}
 
 	_, err = Load(writeNicoTemp(t, strings.Replace(nicoYAML, "siteID: 00000000-0000-0000-0000-000000000001", "siteID: not-a-uuid", 1)))
 	if err == nil {
 		t.Error("Load accepted a siteID that is not a UUID")
+	}
+}
+
+// nicoInputsYAML is nicoYAML with every bootstrap input set.
+var nicoInputsYAML = strings.Replace(nicoYAML,
+	"      ipxeScript: |\n        #!ipxe\n        exit\n",
+	`      ipxeScript: |
+        #!ipxe
+        exit
+      bootstrapFiles:
+        - path: /etc/sysctl.d/60-custom.conf
+          owner: root:root
+          permissions: "0644"
+          content: |
+            net.ipv6.conf.all.disable_ipv6 = 1
+      preBootstrapCommands:
+        - sysctl --system
+      postBootstrapCommands:
+        - echo done
+`, 1)
+
+// TestLoad_NicoBootstrapInputsReachTheAPIStruct: the bootstrap inputs are the
+// API's own fields, so they decode into the control plane's
+// NicoControlPlaneProviderCreate with no site spec field of their own.
+func TestLoad_NicoBootstrapInputsReachTheAPIStruct(t *testing.T) {
+	inv, err := Load(writeNicoTemp(t, nicoInputsYAML))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	cp := inv.Infra.Nico.ControlPlane.NicoControlPlaneProviderCreate
+	if cp.IpxeScript != "#!ipxe\nexit\n" {
+		t.Errorf("ipxeScript = %q", cp.IpxeScript)
+	}
+	owner, permissions := "root:root", "0644"
+	wantFiles := []api.CloudInitFile{{
+		Path:        "/etc/sysctl.d/60-custom.conf",
+		Owner:       &owner,
+		Permissions: &permissions,
+		Content:     "net.ipv6.conf.all.disable_ipv6 = 1\n",
+	}}
+	gotJSON, _ := json.Marshal(cp.BootstrapFiles)
+	wantJSON, _ := json.Marshal(wantFiles)
+	if string(gotJSON) != string(wantJSON) {
+		t.Errorf("bootstrapFiles = %s, want %s", gotJSON, wantJSON)
+	}
+	if len(cp.PreBootstrapCommands) != 1 || cp.PreBootstrapCommands[0] != "sysctl --system" {
+		t.Errorf("preBootstrapCommands = %q", cp.PreBootstrapCommands)
+	}
+	if len(cp.PostBootstrapCommands) != 1 || cp.PostBootstrapCommands[0] != "echo done" {
+		t.Errorf("postBootstrapCommands = %q", cp.PostBootstrapCommands)
 	}
 }
 
@@ -1240,13 +1310,8 @@ func TestValidateBootstrapReferences_FilesMustExist(t *testing.T) {
 	}
 
 	t.Setenv(NicoCredentialsEnv, "")
-	t.Setenv(stackconfig.EnvNodeUser, "")
-	t.Setenv(stackconfig.EnvNodePassword, "")
-	err = inv.ValidateBootstrapReferences()
-	for _, want := range []string{NicoCredentialsEnv + " must name", stackconfig.EnvNodeUser + " is not set", stackconfig.EnvNodePassword + " is not set", "infra.nico.releases"} {
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("ValidateBootstrapReferences error = %v, want it to report %q", err, want)
-		}
+	if err := inv.ValidateBootstrapReferences(); err == nil || !strings.Contains(err.Error(), NicoCredentialsEnv+" must name") {
+		t.Errorf("ValidateBootstrapReferences error = %v, want it to report %q", err, NicoCredentialsEnv+" must name")
 	}
 
 	t.Setenv(NicoCredentialsEnv, filepath.Join(t.TempDir(), "absent"))
@@ -1255,13 +1320,14 @@ func TestValidateBootstrapReferences_FilesMustExist(t *testing.T) {
 	}
 }
 
-// TestLoad_RejectsTheNicoTenantBlock: the node login is a credential, so it is
-// not in the site spec; a spec that still sets it is told where it went.
+// TestLoad_RejectsTheNicoTenantBlock: the site bootstrap sets no node login, so
+// a spec that still sets one is told to add an SSH key instead.
 func TestLoad_RejectsTheNicoTenantBlock(t *testing.T) {
-	path := writeNicoTemp(t, strings.Replace(nicoYAML, "    releases: releases", "    tenant:\n      user: u\n    releases: releases", 1))
+	path := writeNicoTemp(t, strings.Replace(nicoYAML, "    remote:\n", "    tenant:\n      user: u\n    remote:\n", 1))
 	_, err := Load(path)
-	if err == nil || !strings.Contains(err.Error(), "infra.nico.tenant is no longer accepted") || !strings.Contains(err.Error(), stackconfig.EnvNodeUser) {
-		t.Errorf("Load = %v, want infra.nico.tenant refused, naming %s", err, stackconfig.EnvNodeUser)
+	want := pathNicoControlPlane + ".bootstrapFiles"
+	if err == nil || !strings.Contains(err.Error(), "infra.nico.tenant is no longer accepted") || !strings.Contains(err.Error(), want) {
+		t.Errorf("Load = %v, want infra.nico.tenant refused, naming %s", err, want)
 	}
 }
 
@@ -1476,13 +1542,13 @@ func TestNicoExampleLoads(t *testing.T) {
 		t.Fatalf("read cli/examples/sitespec-nico.yaml: %v", err)
 	}
 	path := writeTemp(t, string(example))
-	writeNicoFiles(t, filepath.Dir(path), "nico.token", "bootstrap-releases")
+	writeNicoToken(t, filepath.Dir(path), "nico.token")
 	inv, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 	if !inv.IsNico() || inv.ControlPlaneCount() != 3 || inv.Infra.Nico == nil {
-		t.Errorf("example loaded as %+v", inv)
+		t.Fatalf("example loaded as %+v", inv)
 	}
 }
 
@@ -1603,7 +1669,7 @@ func TestLoad_OldNicoKeysAreRefused(t *testing.T) {
 		{"bootstrapReleases", nicoYAML + "bootstrapReleases: releases\n", "bootstrapreleases"},
 		{"bootstrapPullSecret", nicoYAML + "bootstrapPullSecret:\n  server: ghcr.io\n", "bootstrappullsecret"},
 		{"cluster.nico", strings.Replace(nicoYAML, "cluster:\n", "cluster:\n  nico:\n    nodeCount: 3\n", 1), "nico"},
-		{"a managed block", strings.Replace(nicoYAML, "    releases: releases\n", "    releases: releases\n    managed:\n      siteName: x\n", 1), "managed"},
+		{"a managed block", strings.Replace(nicoYAML, "    remote:\n", "    managed:\n      siteName: x\n    remote:\n", 1), "managed"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := Load(writeNicoTemp(t, tt.yaml))
@@ -1612,118 +1678,6 @@ func TestLoad_OldNicoKeysAreRefused(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestLoad_BootstrapReleases(t *testing.T) {
-	for name, tt := range map[string]struct {
-		docs    string
-		wantErr string
-	}{
-		"complete": {docs: "apiVersion: internal.nvke.nvidia.com/v1\nkind: MachineImage\nmetadata:\n  name: img\n---\napiVersion: internal.nvke.nvidia.com/v1\nkind: ClusterRelease\nmetadata:\n  name: example-os-profile\nspec:\n  machineImageRef:\n    name: img\n"},
-		"no ClusterRelease for the release": {
-			docs:    "apiVersion: internal.nvke.nvidia.com/v1\nkind: ClusterRelease\nmetadata:\n  name: other\nspec:\n  machineImageRef:\n    name: img\n---\napiVersion: internal.nvke.nvidia.com/v1\nkind: MachineImage\nmetadata:\n  name: img\n",
-			wantErr: `no ClusterRelease named "example-os-profile"`,
-		},
-		"no MachineImage for the release": {
-			docs:    "apiVersion: internal.nvke.nvidia.com/v1\nkind: ClusterRelease\nmetadata:\n  name: example-os-profile\nspec:\n  machineImageRef:\n    name: img\n",
-			wantErr: `not the MachineImage "img"`,
-		},
-		"a NodePoolRelease alone is not enough": {
-			docs:    "apiVersion: internal.nvke.nvidia.com/v1\nkind: NodePoolRelease\nmetadata:\n  name: example-os-profile\n",
-			wantErr: "no ClusterRelease",
-		},
-		"ClusterRelease without an apiVersion": {
-			docs:    "kind: ClusterRelease\nmetadata:\n  name: example-os-profile\nspec:\n  machineImageRef:\n    name: img\n---\napiVersion: internal.nvke.nvidia.com/v1\nkind: MachineImage\nmetadata:\n  name: img\n",
-			wantErr: `holds a ClusterRelease with apiVersion "", want "internal.nvke.nvidia.com/v1"`,
-		},
-		"MachineImage with another group": {
-			docs:    "apiVersion: example.com/v1\nkind: MachineImage\nmetadata:\n  name: img\n",
-			wantErr: `holds a MachineImage with apiVersion "example.com/v1"`,
-		},
-		"not YAML": {
-			docs:    "apiVersion: internal.nvke.nvidia.com/v1\nkind: [unclosed\n",
-			wantErr: "is not valid YAML",
-		},
-		"not a manifest": {
-			docs:    "- kind: ClusterRelease\n",
-			wantErr: "is not a Kubernetes manifest",
-		},
-		"ClusterRelease with a spec of the wrong shape": {
-			docs:    "apiVersion: internal.nvke.nvidia.com/v1\nkind: ClusterRelease\nmetadata:\n  name: example-os-profile\nspec: nope\n",
-			wantErr: "holds an invalid ClusterRelease",
-		},
-		"MachineImage with a spec of the wrong shape": {
-			docs:    "apiVersion: internal.nvke.nvidia.com/v1\nkind: MachineImage\nmetadata:\n  name: img\nspec: nope\n",
-			wantErr: "holds an invalid MachineImage",
-		},
-		"a request document beside the manifests": {
-			docs: "apiVersion: internal.nvke.nvidia.com/v1\nkind: MachineImage\nmetadata:\n  name: img\n---\napiVersion: internal.nvke.nvidia.com/v1\nkind: ClusterRelease\nmetadata:\n  name: example-os-profile\nspec:\n  machineImageRef:\n    name: img\n" +
-				"---\nmetadata:\n  name: example-os-profile\nspec:\n  machineImageRef:\n    name: img\n",
-			wantErr: "holds a document without apiVersion and kind",
-		},
-		"a document with a kind and no apiVersion": {
-			docs: "apiVersion: internal.nvke.nvidia.com/v1\nkind: MachineImage\nmetadata:\n  name: img\n---\napiVersion: internal.nvke.nvidia.com/v1\nkind: ClusterRelease\nmetadata:\n  name: example-os-profile\nspec:\n  machineImageRef:\n    name: img\n" +
-				"---\nkind: NodePoolRelease\nmetadata:\n  name: example-os-profile\n",
-			wantErr: "holds a document without apiVersion and kind",
-		},
-		"empty documents are skipped": {docs: "# releases\n---\napiVersion: internal.nvke.nvidia.com/v1\nkind: MachineImage\nmetadata:\n  name: img\n---\n---\napiVersion: internal.nvke.nvidia.com/v1\nkind: ClusterRelease\nmetadata:\n  name: example-os-profile\nspec:\n  machineImageRef:\n    name: img\n---\n# trailing\n"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			path := writeNicoTemp(t, nicoYAML)
-			if err := os.WriteFile(filepath.Join(filepath.Dir(path), "releases", "release.yaml"), []byte(tt.docs), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			inv, err := Load(path)
-			if err != nil {
-				t.Fatalf("Load: %v", err)
-			}
-			err = inv.ValidateBootstrapReferences()
-			if tt.wantErr == "" {
-				if err != nil {
-					t.Fatalf("ValidateBootstrapReferences: %v", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("ValidateBootstrapReferences error = %v, want it to contain %q", err, tt.wantErr)
-			}
-		})
-	}
-
-	// kubectl apply -f <dir> reads only the exact extensions .json, .yaml and
-	// .yml, so a ClusterRelease in release.YAML is never applied.
-	t.Run("an upper-case extension is not counted", func(t *testing.T) {
-		path := writeNicoTemp(t, nicoYAML)
-		dir := filepath.Join(filepath.Dir(path), "releases")
-		if err := os.Rename(filepath.Join(dir, "release.yaml"), filepath.Join(dir, "release.YAML")); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "image.yaml"),
-			[]byte("apiVersion: internal.nvke.nvidia.com/v1\nkind: MachineImage\nmetadata:\n  name: img\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		inv, err := Load(path)
-		if err != nil {
-			t.Fatalf("Load: %v", err)
-		}
-		if err := inv.ValidateBootstrapReferences(); err == nil || !strings.Contains(err.Error(), `no ClusterRelease named "example-os-profile"`) {
-			t.Fatalf("ValidateBootstrapReferences error = %v, want the ClusterRelease in release.YAML not counted", err)
-		}
-	})
-
-	t.Run("missing path", func(t *testing.T) {
-		path := writeNicoTemp(t, nicoYAML)
-		if err := os.RemoveAll(filepath.Join(filepath.Dir(path), "releases")); err != nil {
-			t.Fatal(err)
-		}
-		inv, err := Load(path)
-		if err != nil {
-			t.Fatalf("Load: %v", err)
-		}
-		if err := inv.ValidateBootstrapReferences(); err == nil || !strings.Contains(err.Error(), "infra.nico.releases") {
-			t.Fatalf("ValidateBootstrapReferences error = %v, want infra.nico.releases reported", err)
-		}
-	})
 }
 
 // baseSpec is the generated three-node site spec: what an operator holds
@@ -1814,7 +1768,7 @@ func TestSettings_CoversEveryVariableTheBootstrapReads(t *testing.T) {
 	for _, name := range Settings {
 		listed[name] = true
 	}
-	read := []string{NicoCredentialsEnv, stackconfig.EnvNodeUser, stackconfig.EnvNodePassword}
+	read := []string{NicoCredentialsEnv}
 	for env := range envBindings() {
 		if strings.HasPrefix(env, "NVKECTL_") {
 			read = append(read, env)
@@ -1843,44 +1797,6 @@ func TestNicoRemote_EffectiveAPIName(t *testing.T) {
 		if got := tt.remote.EffectiveAPIName(); got != tt.want {
 			t.Errorf("EffectiveAPIName(%+v) = %q, want %q", tt.remote, got, tt.want)
 		}
-	}
-}
-
-// TestNodeLoginFromEnv: the bootstrap reads the login the stack install reads,
-// by the same rules, so a value one accepts the other does not refuse.
-func TestNodeLoginFromEnv(t *testing.T) {
-	t.Setenv(stackconfig.EnvNodeUser, " nke\n")
-	t.Setenv(stackconfig.EnvNodePassword, "pw")
-	if user, password, err := NodeLoginFromEnv(); err != nil || user != "nke" || password != "pw" {
-		t.Errorf("NodeLoginFromEnv = %q, %q, %v; want the trimmed login", user, password, err)
-	}
-	t.Setenv(stackconfig.EnvNodeUser, "  ")
-	t.Setenv(stackconfig.EnvNodePassword, "")
-	_, _, err := NodeLoginFromEnv()
-	for _, want := range []string{stackconfig.EnvNodeUser + " is not set", stackconfig.EnvNodePassword + " is not set"} {
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("unset login: error %v lacks %q", err, want)
-		}
-	}
-	for _, tt := range []struct{ name, value string }{
-		{stackconfig.EnvNodeUser, `a"b`},
-		{stackconfig.EnvNodePassword, `p\w`},
-		{stackconfig.EnvNodePassword, "p\x01w"},
-	} {
-		t.Run(tt.name+" "+tt.value, func(t *testing.T) {
-			t.Setenv(stackconfig.EnvNicoToken, "token")
-			t.Setenv(stackconfig.EnvDatabasePassword, "db")
-			t.Setenv(stackconfig.EnvNodeUser, "nke")
-			t.Setenv(stackconfig.EnvNodePassword, "pw")
-			t.Setenv(tt.name, tt.value)
-			_, _, err := NodeLoginFromEnv()
-			if err == nil || !strings.Contains(err.Error(), tt.name+": the value holds a character") {
-				t.Errorf("NodeLoginFromEnv error = %v; want %s refused as the stack install refuses it", err, tt.name)
-			}
-			if _, stackErr := (&stackconfig.Config{}).CredentialsFromEnv(); stackErr == nil {
-				t.Errorf("stackconfig.CredentialsFromEnv accepted what NodeLoginFromEnv refuses")
-			}
-		})
 	}
 }
 

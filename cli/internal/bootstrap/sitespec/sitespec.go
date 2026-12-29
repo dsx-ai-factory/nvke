@@ -27,7 +27,6 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -39,7 +38,6 @@ import (
 	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/client-go/util/cert"
 
-	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath/stackconfig"
 	"github.com/dsx-ai-factory/nvke/cli/internal/envalias"
 )
 
@@ -63,7 +61,6 @@ const (
 	pathNico                 = "infra.nico"
 	pathNicoRemote           = "infra.nico.remote"
 	pathNicoControlPlane     = "infra.nico.controlPlane"
-	pathNicoReleases         = "infra.nico.releases"
 	pathK8sVersion           = "cluster.k8sVersion"
 	pathCniName              = "cluster.cniName"
 	pathCniVersion           = "cluster.cniVersion"
@@ -118,7 +115,7 @@ var removedFields = map[string]string{
 	"registry":                              "the bootstrap takes its images from --nvke-controller-image and --provisioned-provider-image; log in to a private registry with nerdctl login",
 	"spire.caCertFile":                      "set " + EnvSpireCACertFile + " and spire.upstreamCA: true",
 	"spire.caKeyFile":                       "set " + EnvSpireCAKeyFile + " and spire.upstreamCA: true",
-	"infra.nico.tenant":                     "set " + stackconfig.EnvNodeUser + " and " + stackconfig.EnvNodePassword,
+	"infra.nico.tenant":                     "add an SSH key to " + pathNicoControlPlane + ".bootstrapFiles instead",
 	pathNicoControlPlane + ".configProfile": "config profiles are no longer supported; remove this field",
 }
 
@@ -160,27 +157,6 @@ type SiteSpec struct {
 	Cluster Cluster `yaml:"cluster"`
 	// Spire holds the identity-plane settings for the bootstrap.
 	Spire Spire `yaml:"spire"`
-
-	// dir is the directory the file was loaded from, which relative paths in
-	// infra.nico.releases are resolved against. Empty for a spec that was
-	// built rather than loaded.
-	dir string `yaml:"-"`
-}
-
-// ResolvePath returns path made absolute: as given when absolute, else joined
-// onto the directory the site spec was loaded from, else onto the working
-// directory.
-func (inv *SiteSpec) ResolvePath(path string) string {
-	if path == "" || filepath.IsAbs(path) {
-		return path
-	}
-	if inv.dir != "" {
-		return filepath.Join(inv.dir, path)
-	}
-	if abs, err := filepath.Abs(path); err == nil {
-		return abs
-	}
-	return path
 }
 
 // Spire describes the identity plane `nvkectl bootstrap site` stands up.
@@ -361,8 +337,6 @@ var Settings = []string{
 	EnvSpireCACertFile,
 	EnvSpireCAKeyFile,
 	NicoCredentialsEnv,
-	stackconfig.EnvNodeUser,
-	stackconfig.EnvNodePassword,
 }
 
 // newInventoryViper returns a Viper that reads a YAML site spec file with the
@@ -455,9 +429,6 @@ func load(path string, withCA bool, options ...LoadOption) (*SiteSpec, error) {
 	}
 	if err := normalizeLoadBalancer(v, &inv.Cluster); err != nil {
 		return nil, fmt.Errorf("site spec file %s: %w", path, err)
-	}
-	if abs, err := filepath.Abs(path); err == nil {
-		inv.dir = filepath.Dir(abs)
 	}
 	if withCA {
 		inv.Spire.CACertFile, inv.Spire.CAKeyFile = envalias.Get(EnvSpireCACertFile), envalias.Get(EnvSpireCAKeyFile)
@@ -604,19 +575,15 @@ func (inv *SiteSpec) appendReferenceChecks(v *validator) {
 }
 
 // ValidateBootstrapReferences checks what the bootstrap reads besides the site
-// spec: that the infra.nico.releases manifests can be read and hold the release
-// the control plane's release names, with relative paths resolved from the site
-// spec's directory; that NVKECTL_NICO_CREDENTIALS names a readable NICo token
-// file; and that NVKECTL_NODE_USER and NVKECTL_NODE_PASSWORD are set.
+// spec: that NVKECTL_NICO_CREDENTIALS names a readable NICo token file.
 //
 // Load does not call it, because Load also serves commands that never run the
 // bootstrap: the controller stack install on the site node, through
-// render deploy-path, has no use for these files and may not have them. Call it
+// render deploy-path, has no use for the token file and may not have it. Call it
 // from the commands that run, or vet, the bootstrap. It reads nothing with
 // the provisioned provider.
 func (inv *SiteSpec) ValidateBootstrapReferences() error {
 	v := &validator{}
-	v.checkNicoFiles(inv)
 	v.checkNicoCredentials(inv)
 	return v.err()
 }

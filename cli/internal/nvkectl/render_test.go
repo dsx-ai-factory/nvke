@@ -205,16 +205,12 @@ func TestRenderDeployPath_NicoOneNodeWithoutVIP(t *testing.T) {
 
 // TestRenderDeployPath_NicoSpecNeedsNoBootstrapFiles: the controller stack
 // install on the site node renders from a nico site spec without the NICo token
-// credentials file and the release manifests, which only the bootstrap reads.
+// credentials file, which only the bootstrap reads.
 func TestRenderDeployPath_NicoSpecNeedsNoBootstrapFiles(t *testing.T) {
 	spec := nicoStackSiteSpec(t, nil)
 	stack := filledStackConfig(t, nil)
-	// Nothing the bootstrap reads sits beside the spec, and the credentials
-	// variable is unset, as on the site node.
+	// The credentials variable is unset, as on the site node.
 	t.Setenv("NVKECTL_NICO_CREDENTIALS", "")
-	if _, err := os.Stat(filepath.Join(filepath.Dir(spec), "bootstrap-releases")); err == nil {
-		t.Fatal("bootstrap-releases exists beside the spec; the test needs it absent")
-	}
 
 	t.Setenv("NVKECTL_RENDER_ALLOW_TEMP_OUT", "1")
 	out := filepath.Join(t.TempDir(), "rendered")

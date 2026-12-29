@@ -15,10 +15,11 @@
 #
 #   NVKECTL_NICO_CREDENTIALS=/path/to/nico.token nvkectl bootstrap site -f sitespec.yaml
 #
-# The login the controller renders into every node CAPNICo creates is not in
-# this file either: set NVKECTL_NODE_USER and NVKECTL_NODE_PASSWORD. The CAPNICo
-# image is public, so the bootstrap needs no registry credential. See
-# docs/sitespec.md for the file format.
+# The control plane boots from bootstrap inputs: an iPXE script and first-boot
+# files and commands. NVKE adds the SPIRE agent's configuration and trust bundle
+# and the node agent's configuration to the user data itself. The CAPNICo image
+# is public, so the bootstrap needs no registry credential. See docs/sitespec.md
+# for the file format.
 #
 # Every ID below is a placeholder (the all-zero UUID is refused as unset).
 # Replace all of them. An instance type with no
@@ -54,16 +55,47 @@ infra:
         - "00000000-0000-0000-0000-000000000004"
       sshKeyGroupIDs:
         - "00000000-0000-0000-0000-000000000005"
-      # The name of the ClusterRelease in releases below, the name
-      # examples/clusterrelease.yaml gives it.
-      release: "example-ubuntu-24.04-amd64"
 
-    # MachineImage and ClusterRelease manifests (a file or a directory) applied to the
-    # bootstrap cluster before the site cluster is created. They must include the
-    # ClusterRelease named by controlPlane.release and its MachineImage, as full
-    # manifests: docs/sitespec.md shows how nvkectl create writes them. Not the
-    # releases/ directory of request documents.
-    releases: "bootstrap-releases"
+      # The iPXE script NICo boots each machine with. The OS it boots must run
+      # cloud-init. This is a skeleton, not a working boot path: replace it
+      # with a script validated for your NICo site that installs the node
+      # image and keeps NICo's cloud-init datasource,
+      # ds=nocloud-net;s=${cloudinit-url}. docs/operate/build-node-images.md
+      # describes the boot artifacts the script needs.
+      ipxeScript: |
+        #!ipxe
+        set boot_assets https://boot.example.com/nvke-node-24.04-amd64
+        kernel ${boot_assets}/vmlinuz console=tty0 console=ttyS0,115200 ip=dhcp ds=nocloud-net;s=${cloudinit-url}
+        initrd ${boot_assets}/initrd
+        boot
+      # Optional. Files written on first boot, before any command runs. This
+      # field and the two command lists below are used as written, with no
+      # template values.
+      # bootstrapFiles:
+      #   - path: /etc/sysctl.d/60-custom.conf
+      #     owner: root:root
+      #     permissions: "0644"
+      #     content: |
+      #       net.ipv4.ip_forward = 1
+      #   # SSH login as ubuntu; see Node access in docs/sitespec.md.
+      #   - path: /home/ubuntu/.ssh/authorized_keys
+      #     owner: ubuntu:ubuntu
+      #     permissions: "0600"
+      #     content: |
+      #       ssh-ed25519 AAAA... operator@example
+      # Run in order on first boot, before the NVKE controller's node
+      # bootstrap commands.
+      # The reference node image ships nvke-agent and the SPIRE agent, and
+      # stages these packages in a local apt repository, according to
+      # os-image/SPEC.md. If you boot an image without nvke-agent and
+      # spire-agent, install them here too; docs/sitespec.md lists what SPIRE
+      # needs.
+      preBootstrapCommands:
+        - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-kubeadm-distro-1.37.4
+        - DEBIAN_FRONTEND=noninteractive apt-get install -y nvke-cni-ovn-images-2.4.2 nvke-cni-ovn-charts-2.4.2
+      # Optional. Run in order after the NVKE controller's node bootstrap
+      # commands and before Kubernetes bootstrap.
+      # postBootstrapCommands: []
 
 cluster:
   # Required with more than one control-plane node (count above). With nico it is

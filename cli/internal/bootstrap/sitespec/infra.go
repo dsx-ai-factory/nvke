@@ -5,6 +5,7 @@ package sitespec
 
 import (
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"strconv"
@@ -67,11 +68,6 @@ type NicoInfra struct {
 	// Remote is an existing NICo, which the bootstrap CAPNICo reaches at its
 	// endpoint with the credentials in NVKECTL_NICO_CREDENTIALS. Required.
 	Remote *NicoRemote `yaml:"remote,omitempty"`
-	// Releases is a file, or a directory of files, holding the MachineImage and
-	// ClusterRelease manifests the bootstrap applies to the Kind cluster before
-	// it creates the site cluster. The controller resolves the control plane's
-	// release from them. Required.
-	Releases string `yaml:"releases,omitempty"`
 }
 
 // NicoRemote is an existing NICo.
@@ -227,10 +223,6 @@ func (v *validator) checkNico(n *NicoInfra) {
 		}
 	}
 	v.checkNicoControlPlane(n.ControlPlane)
-	if n.Releases == "" {
-		v.addf("%s is required: the controller resolves %s.release from the MachineImage and ClusterRelease manifests in it",
-			pathNicoReleases, pathNicoControlPlane)
-	}
 }
 
 func (v *validator) checkNicoControlPlane(cp NicoControlPlane) {
@@ -256,20 +248,24 @@ func (v *validator) checkNicoControlPlane(cp NicoControlPlane) {
 	case len(cp.VpcPrefixIDs) > 0 && len(cp.SubnetIDs) > 0:
 		v.addf("%s must set only one of vpcPrefixIDs and subnetIDs", cpPath)
 	}
-	if cp.Release == "" {
-		v.addf("%s.release is required", cpPath)
+	if cp.IpxeScript == "" {
+		v.addf("%s.ipxeScript is required", cpPath)
+	} else if err := validateIpxeScript(cp.IpxeScript); err != nil {
+		v.addf("%s.ipxeScript %v", cpPath, err)
 	}
 }
 
-// checkNicoFiles checks that the files the NICo block names can be read,
-// relative paths resolved from the site spec's directory, and that the release
-// manifests hold what the control plane needs.
-func (v *validator) checkNicoFiles(inv *SiteSpec) {
-	n := inv.Infra.Nico
-	if !inv.IsNico() || n == nil {
-		return
+// validateIpxeScript checks an ipxeScript before the bootstrap creates anything.
+// The controller validates it in full when the bootstrap creates the cluster.
+func validateIpxeScript(script string) error {
+	script = strings.ReplaceAll(script, "\r\n", "\n")
+	if !strings.HasPrefix(script, "#!ipxe\n") {
+		return errors.New("must begin with a #!ipxe line of its own")
 	}
-	v.checkBootstrapReleases(inv)
+	if strings.TrimSpace(strings.TrimPrefix(script, "#!ipxe\n")) == "" {
+		return errors.New("must contain a command after the #!ipxe line")
+	}
+	return nil
 }
 
 // checkNicoCredentials checks the file NVKECTL_NICO_CREDENTIALS names. It is not
@@ -279,11 +275,6 @@ func (v *validator) checkNicoCredentials(inv *SiteSpec) {
 		return
 	}
 	v.checkNicoEndpointScheme(inv)
-	if _, _, err := NodeLoginFromEnv(); err != nil {
-		for _, problem := range strings.Split(err.Error(), "\n") {
-			v.addf("%s", problem)
-		}
-	}
 	path := NicoCredentialsPath()
 	if path == "" {
 		v.addf("%s must name the file holding the NICo token: the bootstrap CAPNICo needs it, and it is not in the site spec",
