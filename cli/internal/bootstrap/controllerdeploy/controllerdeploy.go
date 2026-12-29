@@ -29,7 +29,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -43,6 +42,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/manifest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/sitespec"
 	"github.com/dsx-ai-factory/nvke/cli/internal/envalias"
+	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
 	"github.com/dsx-ai-factory/nvke/cli/internal/redact"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
 	"github.com/dsx-ai-factory/nvke/controller/deploy/charts"
@@ -457,9 +457,7 @@ type ExecCommandRunner struct{}
 
 // Run implements CommandRunner.
 func (ExecCommandRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return extcmd.New(name, args...).CombinedOutput(ctx)
 }
 
 // Engine deploys the controller and waits for it to report healthy.

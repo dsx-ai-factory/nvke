@@ -103,7 +103,7 @@ func TestSyncReturnsAfterCancelWhenDiagnosticsBlock(t *testing.T) {
 	select {
 	case err := <-done:
 		require.ErrorIs(t, err, context.Canceled)
-		require.ErrorContains(t, err, "copy of Helmfile output did not finish")
+		require.ErrorContains(t, err, "copy of helmfile output did not finish")
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "sync did not return while the diagnostics writer was blocked")
 	}

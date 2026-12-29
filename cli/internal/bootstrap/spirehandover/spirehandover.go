@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os/exec"
 	"time"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -23,6 +22,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
 	api "github.com/dsx-ai-factory/nvke/controller/api"
 )
 
@@ -63,8 +63,7 @@ type CommandRunner interface {
 type execRunner struct{}
 
 func (execRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
-	return string(out), err
+	return extcmd.New(name, args...).CombinedOutput(ctx)
 }
 
 // Config is the input to Run.
