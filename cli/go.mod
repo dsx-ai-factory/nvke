@@ -7,7 +7,7 @@ require (
 	github.com/dsx-ai-factory/nvke/controller/deploy/charts v0.0.0-00010101000000-000000000000
 	github.com/dsx-ai-factory/nvke/controller/k8s-apis v0.0.0-00010101000000-000000000000
 	github.com/go-logr/logr v1.4.4
-	github.com/go-viper/mapstructure/v2 v2.5.0
+	github.com/go-viper/mapstructure/v2 v2.6.0
 	github.com/google/uuid v1.6.0
 	github.com/oapi-codegen/runtime v1.8.0
 	github.com/opencontainers/go-digest v1.0.0

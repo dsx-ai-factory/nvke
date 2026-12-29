@@ -3,7 +3,7 @@ module github.com/dsx-ai-factory/nvke/auth
 go 1.27.5
 
 require (
-	github.com/cedar-policy/cedar-go v1.9.4
+	github.com/cedar-policy/cedar-go v1.9.5
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/spiffe/go-spiffe/v2 v2.11.0

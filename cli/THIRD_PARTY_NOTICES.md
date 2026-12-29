@@ -42,7 +42,7 @@ notices-check` verifies it is up to date.
 | `github.com/go-openapi/swag/stringutils` | Apache-2.0 | `github.com/go-openapi/swag/stringutils@v0.29.2` | https://github.com/go-openapi/swag/blob/stringutils/v0.29.2/stringutils/LICENSE |
 | `github.com/go-openapi/swag/typeutils` | Apache-2.0 | `github.com/go-openapi/swag/typeutils@v0.29.2` | https://github.com/go-openapi/swag/blob/typeutils/v0.29.2/typeutils/LICENSE |
 | `github.com/go-openapi/swag/yamlutils` | Apache-2.0 | `github.com/go-openapi/swag/yamlutils@v0.29.2` | https://github.com/go-openapi/swag/blob/yamlutils/v0.29.2/yamlutils/LICENSE |
-| `github.com/go-viper/mapstructure/v2` | MIT | `github.com/go-viper/mapstructure/v2@v2.5.0` | https://github.com/go-viper/mapstructure/blob/v2.5.0/LICENSE |
+| `github.com/go-viper/mapstructure/v2` | MIT | `github.com/go-viper/mapstructure/v2@v2.6.0` | https://github.com/go-viper/mapstructure/blob/v2.6.0/LICENSE |
 | `github.com/google/gnostic-models` | Apache-2.0 | `github.com/google/gnostic-models@v0.7.0` | https://github.com/google/gnostic-models/blob/v0.7.0/LICENSE |
 | `github.com/google/uuid` | BSD-3-Clause | `github.com/google/uuid@v1.6.0` | https://github.com/google/uuid/blob/v1.6.0/LICENSE |
 | `github.com/grpc-ecosystem/grpc-gateway/v2` | BSD-3-Clause | `github.com/grpc-ecosystem/grpc-gateway/v2@v2.34.0` | https://github.com/grpc-ecosystem/grpc-gateway/blob/v2.34.0/LICENSE |
@@ -3866,7 +3866,7 @@ _Apache-2.0 — github.com/go-openapi/swag/yamlutils@v0.29.2_
 
 ### github.com/go-viper/mapstructure/v2
 
-_MIT — github.com/go-viper/mapstructure/v2@v2.5.0_
+_MIT — github.com/go-viper/mapstructure/v2@v2.6.0_
 
 #### LICENSE
 
