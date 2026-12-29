@@ -216,3 +216,28 @@ func databaseSecretValue(t *testing.T, client *fake.Clientset, namespace, key st
 func databaseTestSecret(namespace string, data map[string][]byte) *corev1.Secret {
 	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nvke-database", Namespace: namespace}, Data: data}
 }
+
+func TestUpstreamCASecret(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "ca.crt"), filepath.Join(dir, "ca.key")
+	require.NoError(t, os.WriteFile(certFile, []byte("example-certificate"), 0o600))
+	require.NoError(t, os.WriteFile(keyFile, []byte("example-key"), 0o600))
+	client := fake.NewClientset()
+	require.NoError(t, applyUpstreamCASecret(ctx, client.CoreV1(), certFile, keyFile))
+
+	secret, err := client.CoreV1().Secrets("spire-server").Get(ctx, "spiffe-upstream-ca", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, map[string][]byte{
+		"tls.crt": []byte("example-certificate"), "tls.key": []byte("example-key"), "bundle.crt": []byte("example-certificate"),
+	}, secret.Data)
+
+	// A later deploy takes the CA that the operator names then.
+	require.NoError(t, os.WriteFile(certFile, []byte("example-renewed-certificate"), 0o600))
+	require.NoError(t, applyUpstreamCASecret(ctx, client.CoreV1(), certFile, keyFile))
+	secret, err = client.CoreV1().Secrets("spire-server").Get(ctx, "spiffe-upstream-ca", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, "example-renewed-certificate", string(secret.Data["bundle.crt"]))
+
+	require.ErrorIs(t, applyUpstreamCASecret(ctx, client.CoreV1(), certFile, filepath.Join(dir, "missing.key")), os.ErrNotExist)
+}

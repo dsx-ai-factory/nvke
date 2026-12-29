@@ -15,6 +15,7 @@ import (
 	"oras.land/oras-go/v2"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
+	"github.com/dsx-ai-factory/nvke/cli/schemas/v1alpha1"
 )
 
 // exampleManifest returns the example install manifest with each old text replaced by the text that follows it.

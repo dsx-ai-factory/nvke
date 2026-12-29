@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -96,10 +97,14 @@ type BundleDeployer struct {
 	Bundle      UnpackedBundle
 	Kubeconfig  string
 	Diagnostics io.Writer
+	// UpstreamCACertFile and UpstreamCAKeyFile name the CA that SPIRE chains to. Both are empty without an upstream CA.
+	UpstreamCACertFile string
+	UpstreamCAKeyFile  string
 }
 
-// Deploy creates the cluster's database Secrets and syncs the bundle with its deployment tool.
-// A later deploy reuses existing credentials. Deploy masks them in the tool output.
+// Deploy creates the cluster's database Secrets, the upstream CA Secret when the deployer names a CA,
+// and syncs the bundle with its deployment tool.
+// A later deploy reuses existing database credentials. Deploy masks them in the tool output.
 func (d BundleDeployer) Deploy(ctx context.Context) error {
 	if d.Bundle.deploymentTool == "" || d.Kubeconfig == "" || d.Diagnostics == nil {
 		return errors.New("bundle deploy requires an unpacked bundle, an explicit kubeconfig and diagnostics")
@@ -121,6 +126,11 @@ func (d BundleDeployer) Deploy(ctx context.Context) error {
 	}
 	if err := ensureDatabaseSecrets(ctx, client.CoreV1()); err != nil {
 		return fmt.Errorf("ensure database Secrets: %w", err)
+	}
+	if d.UpstreamCACertFile != "" {
+		if err := applyUpstreamCASecret(ctx, client.CoreV1(), d.UpstreamCACertFile, d.UpstreamCAKeyFile); err != nil {
+			return fmt.Errorf("apply upstream CA Secret: %w", err)
+		}
 	}
 	output := redact.NewLineWriter(d.Diagnostics)
 	err = d.Bundle.sync(ctx, d.Kubeconfig, output)
@@ -222,4 +232,40 @@ func createDatabaseSecret(ctx context.Context, client coreclient.CoreV1Interface
 		return nil, fmt.Errorf("create Secret %s/%s: %w", namespace, databaseSecretName, err)
 	}
 	return s, nil
+}
+
+// The SPIRE chart reads its upstream CA from this Secret when the bundle sets
+// spire-server.upstreamAuthority.disk.secret.create to false.
+const (
+	spireNamespace       = "spire-server"
+	upstreamCASecretName = "spiffe-upstream-ca"
+)
+
+// applyUpstreamCASecret writes the CA certificate and key files to the upstream CA Secret.
+// The certificate is also the trust bundle, as for a self-signed root.
+func applyUpstreamCASecret(ctx context.Context, client coreclient.CoreV1Interface, certFile, keyFile string) error {
+	certificate, err := os.ReadFile(certFile)
+	if err != nil {
+		return err
+	}
+	key, err := os.ReadFile(keyFile)
+	if err != nil {
+		return err
+	}
+	_, err = client.Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: spireNamespace}}, metav1.CreateOptions{})
+	if err != nil && !apierrors.IsAlreadyExists(err) {
+		return fmt.Errorf("create namespace %s: %w", spireNamespace, err)
+	}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: upstreamCASecretName},
+		Data:       map[string][]byte{"tls.crt": certificate, "tls.key": key, "bundle.crt": certificate},
+	}
+	secrets := client.Secrets(spireNamespace)
+	if _, err = secrets.Create(ctx, secret, metav1.CreateOptions{}); apierrors.IsAlreadyExists(err) {
+		_, err = secrets.Update(ctx, secret, metav1.UpdateOptions{})
+	}
+	if err != nil {
+		return fmt.Errorf("write Secret %s/%s: %w", spireNamespace, upstreamCASecretName, err)
+	}
+	return nil
 }
