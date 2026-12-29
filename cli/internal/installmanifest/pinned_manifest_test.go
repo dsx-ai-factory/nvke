@@ -58,6 +58,12 @@ func TestReadPinnedManifestFromAFile(t *testing.T) {
 		_, _, err := installmanifest.ReadPinnedManifest(t.Context(), other, dir, noRepository)
 		require.ErrorContains(t, err, "digest is "+digest.FromBytes(raw).String()+", the management plane document pins")
 	})
+	t.Run("a reference that names no regular file", func(t *testing.T) {
+		_, _, err := installmanifest.ReadPinnedManifest(t.Context(), "file:./release@"+digest.FromBytes(raw).String(), dir, noRepository)
+		require.ErrorContains(t, err, "must be a regular file")
+		_, _, err = installmanifest.ReadPinnedManifest(t.Context(), "file:./absent.yaml@"+digest.FromBytes(raw).String(), dir, noRepository)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
 	t.Run("a manifest that the schema rejects", func(t *testing.T) {
 		raw := exampleManifest(t, "bootstrapInfraProvider: provisioned", "bootstrapInfraProvider: metal")
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "rejected.yaml"), raw, 0o600))

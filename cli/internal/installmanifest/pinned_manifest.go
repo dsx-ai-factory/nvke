@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/opencontainers/go-digest"
 	"oras.land/oras-go/v2"
@@ -25,10 +26,9 @@ const (
 	fileScheme     = "file:./"
 )
 
-// ReadPinnedManifest reads the install manifest that ref pins and returns it with the bundles it selects.
-// ref is the installManifestRef of a management plane document in directory dir.
-// openRepository opens the repository of a manifest that ref names in a registry.
-// ReadPinnedManifest checks the bytes against the digest in ref. It checks no signature.
+// ReadPinnedManifest returns the install manifest that ref pins and the bundles it selects.
+// ref is the installManifestRef of a management plane document in directory dir, which the document schema has checked.
+// ReadPinnedManifest checks the manifest against the digest in ref. It checks no signature.
 func ReadPinnedManifest(
 	ctx context.Context,
 	ref, dir string,
@@ -51,7 +51,7 @@ func ReadPinnedManifest(
 	} else {
 		path := filepath.Join(dir, filepath.FromSlash(strings.TrimPrefix(source, fileScheme)))
 		var err error
-		raw, err = readManifestFile(path, digest.Digest(pin))
+		raw, err = readManifestFile(ctx, path, digest.Digest(pin))
 		if err != nil {
 			return v1alpha1.InstallManifest{}, nil, fmt.Errorf("read install manifest %s: %w", path, err)
 		}
@@ -82,13 +82,21 @@ func ReadPinnedManifest(
 	return manifest, bundles, nil
 }
 
-func readManifestFile(path string, pin digest.Digest) ([]byte, error) {
-	f, err := os.Open(path)
+func readManifestFile(ctx context.Context, path string, pin digest.Digest) ([]byte, error) {
+	// O_NONBLOCK keeps a FIFO without a writer from blocking the open.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	raw, err := io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxManifestBytes {
+		return nil, fmt.Errorf("must be a regular file of at most %d MiB", maxManifestBytes>>20)
+	}
+	raw, err := io.ReadAll(io.LimitReader(contextReader{ctx, f}, maxManifestBytes+1))
 	if err != nil {
 		return nil, err
 	}
