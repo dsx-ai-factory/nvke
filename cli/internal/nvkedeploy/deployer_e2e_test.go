@@ -87,7 +87,7 @@ func TestRegistryToKind(t *testing.T) {
 	require.NoError(t, err)
 	requireEmptyDir(t, *tempDir)
 	fetchedSeed := fetched[installmanifest.SeedBundle]
-	seedBundle, err := nvkedeploy.UnpackBundle(ctx, string(fetchedSeed.DeploymentTool), fetchedSeed.Archive, filepath.Join(*tempDir, "seed"))
+	seedBundle, err := nvkedeploy.UnpackBundle(ctx, string(installmanifest.SeedBundle), string(fetchedSeed.DeploymentTool), fetchedSeed.Archive, filepath.Join(*tempDir, "seed"))
 	require.NoError(t, err)
 	defer func() {
 		require.NoError(t, os.RemoveAll(seedBundle.Directory))

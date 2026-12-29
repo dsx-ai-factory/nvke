@@ -1454,7 +1454,8 @@ func fetchAndUnpackBundles(
 	bundles := make(map[installmanifest.BundleType]nvkedeploy.UnpackedBundle, len(fetched))
 	for _, bundleType := range slices.Sorted(maps.Keys(fetched)) {
 		bundle := fetched[bundleType]
-		bundles[bundleType], err = nvkedeploy.UnpackBundle(ctx, string(bundle.DeploymentTool), bundle.Archive, filepath.Join(dir, string(bundleType)))
+		unpackDir := filepath.Join(dir, string(bundleType))
+		bundles[bundleType], err = nvkedeploy.UnpackBundle(ctx, string(bundleType), string(bundle.DeploymentTool), bundle.Archive, unpackDir)
 		if err != nil {
 			return nil, fmt.Errorf("unpack %s bundle %s: %w", bundleType, selected[bundleType].Digest, err)
 		}

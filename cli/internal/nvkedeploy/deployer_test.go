@@ -29,17 +29,25 @@ import (
 func TestUnpackBundleSelectsTheDeploymentTool(t *testing.T) {
 	archive := helmfiletest.BundleArchive(t, helmfiletest.BundleMembers("chart")...)
 	for _, tc := range []struct {
-		name, tool string
-		archive    []byte
-		want       string
+		name, bundleType, tool string
+		archive                []byte
+		want                   string
 	}{
-		{name: "helmfile", tool: "helmfile", archive: archive},
-		{name: "helmfile rejects the archive", tool: "helmfile", archive: []byte("not an archive"), want: "gzip"},
-		{name: "unsupported tool", tool: "argocd", archive: archive, want: `unsupported deployment tool "argocd", expected "helmfile"`},
+		{name: "seed bundle with helmfile", bundleType: "seed", tool: "helmfile", archive: archive},
+		{name: "management-plane bundle with helmfile", bundleType: "management-plane", tool: "helmfile", archive: archive},
+		{name: "helmfile rejects the archive", bundleType: "seed", tool: "helmfile", archive: []byte("not an archive"), want: "gzip"},
+		{
+			name: "tool that a seed bundle does not support", bundleType: "seed", tool: "argocd", archive: archive,
+			want: `unsupported deployment tool "argocd" for a seed bundle, expected one of ["helmfile"]`,
+		},
+		{
+			name: "unknown bundle type", bundleType: "tenant", tool: "helmfile", archive: archive,
+			want: `unsupported deployment tool "helmfile" for a tenant bundle`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "seed")
-			bundle, err := UnpackBundle(t.Context(), tc.tool, tc.archive, dir)
+			bundle, err := UnpackBundle(t.Context(), tc.bundleType, tc.tool, tc.archive, dir)
 			if tc.want != "" {
 				require.ErrorContains(t, err, tc.want)
 				require.NoDirExists(t, dir)

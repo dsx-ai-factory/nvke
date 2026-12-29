@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,8 +32,15 @@ import (
 // requestTimeout bounds each Kubernetes API request.
 const requestTimeout = 30 * time.Second
 
-// helmfileTool is the name of the Helmfile deployment tool. It is the only supported tool.
+// helmfileTool is the name of the Helmfile deployment tool.
 const helmfileTool = "helmfile"
+
+// deploymentToolsByBundleType lists the deployment tools that each bundle type supports.
+// A seed bundle supports Helmfile only.
+var deploymentToolsByBundleType = map[string][]string{
+	"seed":             {helmfileTool},
+	"management-plane": {helmfileTool},
+}
 
 // UnpackedBundle is a bundle that UnpackBundle unpacked into Directory with its deployment tool.
 // Components names what the bundle installs. A Helmfile bundle lists its release names.
@@ -43,8 +51,11 @@ type UnpackedBundle struct {
 }
 
 // UnpackBundle unpacks and checks a bundle archive with the deployment tool that its install manifest names.
-// It creates dir, which must not exist, and removes it when the bundle is rejected.
-func UnpackBundle(ctx context.Context, deploymentTool string, archive []byte, dir string) (UnpackedBundle, error) {
+// It rejects a tool that bundleType does not support. It creates dir, which must not exist, and removes it when the bundle is rejected.
+func UnpackBundle(ctx context.Context, bundleType, deploymentTool string, archive []byte, dir string) (UnpackedBundle, error) {
+	if supported := deploymentToolsByBundleType[bundleType]; !slices.Contains(supported, deploymentTool) {
+		return UnpackedBundle{}, fmt.Errorf("unsupported deployment tool %q for a %s bundle, expected one of %q", deploymentTool, bundleType, supported)
+	}
 	switch deploymentTool {
 	case helmfileTool:
 		releases, err := helmfile.Unpack(ctx, archive, dir)
