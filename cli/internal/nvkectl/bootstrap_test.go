@@ -2828,11 +2828,11 @@ const seedBundleRepository = "registry.example.com/nvke/seed"
 // pushSeedBundle returns a registry that holds a seed bundle, and the bundle's digest.
 func pushSeedBundle(t *testing.T) (*memory.Store, string) {
 	t.Helper()
-	return pushSeedBundleOf(t, helmfiletest.BundleMembers("chart"))
+	return pushBundleOf(t, helmfiletest.BundleMembers("chart"))
 }
 
-// pushSeedBundleOf returns a registry that holds a seed bundle made of members, and the bundle's digest.
-func pushSeedBundleOf(t *testing.T, members []helmfiletest.TarMember) (*memory.Store, string) {
+// pushBundleOf returns a registry that holds a bundle made of members, and the bundle's digest.
+func pushBundleOf(t *testing.T, members []helmfiletest.TarMember) (*memory.Store, string) {
 	t.Helper()
 	store := memory.New()
 	archive := helmfiletest.BundleArchive(t, members...)
@@ -2911,7 +2911,7 @@ func TestRunBootstrapSiteRequiresCAPNICoInTheSeedBundleOfANICoSite(t *testing.T)
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			setBootstrapEnv(t)
-			store, pin := pushSeedBundleOf(t, tt.members)
+			store, pin := pushBundleOf(t, tt.members)
 			cosign := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(cosign, "cosign"), []byte("#!/bin/sh\nexit 0\n"), 0o700))
 			t.Setenv("PATH", cosign)
@@ -2934,31 +2934,48 @@ func TestRunBootstrapSiteRequiresCAPNICoInTheSeedBundleOfANICoSite(t *testing.T)
 }
 
 func TestRunBootstrapSiteUnpacksBundlesBeforeKind(t *testing.T) {
-	setBootstrapEnv(t)
-	members := helmfiletest.BundleMembers("chart")
-	members[len(members)-1].Data = "changed"
-	store, pin := pushSeedBundleOf(t, members)
-	cosign := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(cosign, "cosign"), []byte("#!/bin/sh\nexit 0\n"), 0o700))
-	t.Setenv("PATH", cosign)
-	t.Setenv("NVKECTL_SEED_BUNDLE", seedBundleRepository+"@"+pin)
-	t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
-	bundles := t.TempDir()
-	t.Setenv("TMPDIR", bundles)
+	const managementPlaneRepository = "registry.example.com/nvke/management-plane"
+	valid := helmfiletest.BundleMembers("chart")
+	rejected := slices.Clone(valid)
+	rejected[len(rejected)-1].Data = "changed"
+	for _, tt := range []struct {
+		name                  string
+		seed, managementPlane []helmfiletest.TarMember
+		want                  string
+	}{
+		// The management-plane bundle is unpacked before the seed bundle.
+		{"seed bundle after the management-plane bundle", rejected, valid, "unpack seed bundle sha256:"},
+		{"management-plane bundle", valid, rejected, "unpack management-plane bundle sha256:"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setBootstrapEnv(t)
+			seed, seedPin := pushBundleOf(t, tt.seed)
+			managementPlane, managementPlanePin := pushBundleOf(t, tt.managementPlane)
+			registry := map[string]*memory.Store{seedBundleRepository: seed, managementPlaneRepository: managementPlane}
+			cosign := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(cosign, "cosign"), []byte("#!/bin/sh\nexit 0\n"), 0o700))
+			t.Setenv("PATH", cosign)
+			t.Setenv("NVKECTL_SEED_BUNDLE", seedBundleRepository+"@"+seedPin)
+			t.Setenv("NVKECTL_MANAGEMENT_PLANE_BUNDLE", managementPlaneRepository+"@"+managementPlanePin)
+			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
+			bundles := t.TempDir()
+			t.Setenv("TMPDIR", bundles)
 
-	kind := &recordingRunner{next: fakeBootstrapRunner{}}
-	err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
-		siteSpec:        writeSiteSpec(t, validSiteSpec),
-		bootstrapRunner: kind,
-		lookPath:        runtimeOnPath,
-		openRepository:  func(string) (oras.ReadOnlyTarget, error) { return store, nil },
-	})
-	require.ErrorContains(t, err, "unpack seed bundle")
-	require.ErrorContains(t, err, "chart digest mismatch")
-	require.Empty(t, kind.calls, "Kind ran before the bundles were unpacked")
-	left, err := filepath.Glob(filepath.Join(bundles, "nvke-bundle-*"))
-	require.NoError(t, err)
-	require.Empty(t, left, "a rejected bundle leaves no files")
+			kind := &recordingRunner{next: fakeBootstrapRunner{}}
+			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
+				siteSpec:        writeSiteSpec(t, validSiteSpec),
+				bootstrapRunner: kind,
+				lookPath:        runtimeOnPath,
+				openRepository:  func(repository string) (oras.ReadOnlyTarget, error) { return registry[repository], nil },
+			})
+			require.ErrorContains(t, err, tt.want)
+			require.ErrorContains(t, err, "chart digest mismatch")
+			require.Empty(t, kind.calls, "Kind ran before the bundles were unpacked")
+			left, err := filepath.Glob(filepath.Join(bundles, "nvke-bundle-*"))
+			require.NoError(t, err)
+			require.Empty(t, left, "a rejected bundle leaves no files")
+		})
+	}
 }
 
 func TestRunBootstrapSiteChecksTheHostBeforeFetchingBundles(t *testing.T) {

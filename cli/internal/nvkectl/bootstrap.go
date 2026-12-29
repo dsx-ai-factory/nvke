@@ -282,9 +282,8 @@ const (
 // capnicoComponent is the seed bundle component that installs CAPNICo, the NICo infrastructure provider.
 const capnicoComponent = "capnico"
 
-// selectedBundles returns the bundles that the bundle variables name.
+// selectedBundles returns the bundles that the bundle variables name. A non-empty selection holds the seed bundle.
 // It is a placeholder until nvkectl reads an install manifest. The variables are subject to change.
-// A selection always holds the seed bundle, which bootstraps the cluster.
 func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDescriptor, error) {
 	selected := map[installmanifest.BundleType]installmanifest.BundleDescriptor{}
 	for _, bundle := range []struct {
@@ -1457,14 +1456,13 @@ func fetchAndUnpackBundles(
 		bundle := fetched[bundleType]
 		bundles[bundleType], err = nvkedeploy.UnpackBundle(ctx, string(bundle.DeploymentTool), bundle.Archive, filepath.Join(dir, string(bundleType)))
 		if err != nil {
-			return nil, fmt.Errorf("unpack %s bundle: %w", bundleType, err)
+			return nil, fmt.Errorf("unpack %s bundle %s: %w", bundleType, selected[bundleType].Digest, err)
 		}
 	}
 	return bundles, nil
 }
 
 // requireBundleTools reports a missing cosign or helmfile before the bundles are fetched.
-// The fetch verifies each signature with cosign. The seed bundle deploy runs helmfile.
 func requireBundleTools(lookPath func(string) (string, error)) error {
 	if lookPath == nil {
 		lookPath = exec.LookPath
