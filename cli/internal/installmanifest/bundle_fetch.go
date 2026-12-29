@@ -77,12 +77,10 @@ type SignerPolicy struct {
 	PlainHTTP []string
 }
 
-// FetchedBundle is a bundle archive that was downloaded and checked. DeploymentTool unpacks and deploys it.
-// Verified is false for an unsigned local archive.
+// FetchedBundle is a bundle archive that was downloaded and checked. DeploymentTool names the tool that unpacks and deploys it.
 type FetchedBundle struct {
 	Archive        []byte
 	DeploymentTool DeploymentTool
-	Verified       bool
 }
 
 // selectedBundle is one bundle on its way through FetchBundles.
@@ -92,8 +90,7 @@ type selectedBundle struct {
 	archive    []byte
 }
 
-// FetchBundles downloads every bundle in selected and verifies the signature of each registry bundle.
-// It returns the fetched bundle of each type and leaves no files.
+// FetchBundles downloads every bundle in selected, verifies the signature of each registry bundle and leaves no files.
 // diagnostics receives the output of Cosign and a warning for each unsigned bundle.
 func (f BundleFetcher) FetchBundles(
 	ctx context.Context,
@@ -111,7 +108,7 @@ func (f BundleFetcher) FetchBundles(
 
 	// Download every bundle before trusting any of them.
 	for i, b := range bundles {
-		bundles[i].archive, err = f.download(ctx, b)
+		bundles[i].archive, err = f.download(ctx, b.descriptor)
 		if err != nil {
 			return nil, fmt.Errorf("download %s bundle %s: %w", b.bundleType, b.descriptor.Digest, err)
 		}
@@ -119,15 +116,12 @@ func (f BundleFetcher) FetchBundles(
 	fetched := make(map[BundleType]FetchedBundle)
 	for _, b := range bundles {
 		d := b.descriptor
-		signed := d.LocalArchive == ""
-		if signed {
-			if err := f.Policy.verifySignature(ctx, f.TempDir, d, diagnostics); err != nil {
-				return nil, fmt.Errorf("verify %s bundle %s: %w", b.bundleType, d.Digest, err)
-			}
-		} else {
+		if d.LocalArchive != "" {
 			fmt.Fprintf(diagnostics, "%s bundle %s is unsigned; install is unverified\n", b.bundleType, d.Digest)
+		} else if err := f.Policy.verifySignature(ctx, f.TempDir, d, diagnostics); err != nil {
+			return nil, fmt.Errorf("verify %s bundle %s: %w", b.bundleType, d.Digest, err)
 		}
-		fetched[b.bundleType] = FetchedBundle{Archive: b.archive, DeploymentTool: d.DeploymentTool, Verified: signed}
+		fetched[b.bundleType] = FetchedBundle{Archive: b.archive, DeploymentTool: d.DeploymentTool}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -217,8 +211,7 @@ func (f BundleFetcher) checkDescriptor(d BundleDescriptor) error {
 	return nil
 }
 
-func (f BundleFetcher) download(ctx context.Context, b selectedBundle) ([]byte, error) {
-	d := b.descriptor
+func (f BundleFetcher) download(ctx context.Context, d BundleDescriptor) ([]byte, error) {
 	if d.LocalArchive != "" {
 		return readLocalArchive(ctx, d.LocalArchive, digest.Digest(d.Digest))
 	}

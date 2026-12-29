@@ -225,8 +225,6 @@ func TestRegistryBundleTypeAndSignature(t *testing.T) {
 	}{
 		{name: "valid", artifact: artifactType, layer: helmfileLayerMediaType, content: bundle},
 		{name: "invalid signature", artifact: artifactType, layer: helmfileLayerMediaType, content: bundle, rejectSignature: true, want: "verify signature"},
-		// Content with a rejected signature is not returned.
-		{name: "invalid signature on unreadable content", artifact: artifactType, layer: helmfileLayerMediaType, content: []byte("not an archive"), rejectSignature: true, want: "verify signature"},
 		{name: "incorrect artifact", artifact: "application/octet-stream", layer: helmfileLayerMediaType, content: bundle, want: "expected artifact type"},
 		{name: "incorrect layer", artifact: artifactType, layer: "application/octet-stream", content: bundle, want: "expected artifact type"},
 	} {
@@ -251,7 +249,7 @@ func TestRegistryBundleTypeAndSignature(t *testing.T) {
 			fetched, err := fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, &diagnostics)
 			if tc.want == "" {
 				require.NoError(t, err)
-				require.Equal(t, installmanifest.FetchedBundle{Archive: bundle, DeploymentTool: installmanifest.Helmfile, Verified: true}, fetched[installmanifest.SeedBundle])
+				require.Equal(t, installmanifest.FetchedBundle{Archive: bundle, DeploymentTool: installmanifest.Helmfile}, fetched[installmanifest.SeedBundle])
 			} else {
 				require.ErrorContains(t, err, tc.want)
 				require.Nil(t, fetched)
@@ -272,19 +270,23 @@ func TestRegistryBundleTypeAndSignature(t *testing.T) {
 func TestCosignArgumentsFollowSignerPolicy(t *testing.T) {
 	const repo = "registry.example.org:5000/nvke/seed"
 	store, pin := pushBundle(t, artifactType, helmfileLayerMediaType, chartBundle(t))
+	offlineKey := []string{"--insecure-ignore-tlog", "--offline", "--trusted-root", "key-trusted-root.json"}
 	for _, tc := range []struct {
-		name   string
-		policy installmanifest.SignerPolicy
-		want   []string
+		name       string
+		policy     installmanifest.SignerPolicy
+		want       []string
+		cosignExit string
 	}{
-		{"offline key", installmanifest.SignerPolicy{OfflineKey: true}, []string{"--insecure-ignore-tlog", "--offline", "--trusted-root", "key-trusted-root.json"}},
-		{"plain HTTP host", installmanifest.SignerPolicy{PlainHTTP: []string{"registry.example.org:5000"}}, []string{"--allow-http-registry"}},
-		{"plain HTTP for another host", installmanifest.SignerPolicy{PlainHTTP: []string{"registry.example.org"}}, nil},
+		{"offline key", installmanifest.SignerPolicy{OfflineKey: true}, offlineKey, ""},
+		{"offline key and a rejected signature", installmanifest.SignerPolicy{OfflineKey: true}, offlineKey, "1"},
+		{"plain HTTP host", installmanifest.SignerPolicy{PlainHTTP: []string{"registry.example.org:5000"}}, []string{"--allow-http-registry"}, ""},
+		{"plain HTTP for another host", installmanifest.SignerPolicy{PlainHTTP: []string{"registry.example.org"}}, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			log := filepath.Join(t.TempDir(), "args")
 			tempDir := t.TempDir()
 			t.Setenv("ARG_LOG", log)
+			t.Setenv("COSIGN_EXIT", tc.cosignExit)
 			fakeCosign(t, recordingCosign)
 
 			tc.policy.PublicKey = "operator.pub"
@@ -295,7 +297,11 @@ func TestCosignArgumentsFollowSignerPolicy(t *testing.T) {
 			}
 			seed := installmanifest.BundleDescriptor{Repository: repo, Digest: pin, DeploymentTool: installmanifest.Helmfile}
 			_, err := fetcher.FetchBundles(t.Context(), selectedBundles{installmanifest.SeedBundle: seed}, io.Discard)
-			require.NoError(t, err)
+			if tc.cosignExit == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "verify signature")
+			}
 			requireEmptyTempDir(t, tempDir)
 
 			recorded, err := os.ReadFile(log)
@@ -326,7 +332,8 @@ wait
 	fetcher := installmanifest.BundleFetcher{
 		TempDir:        t.TempDir(),
 		OpenRepository: func(string) (oras.ReadOnlyTarget, error) { return store, nil },
-		Policy:         installmanifest.SignerPolicy{PublicKey: "operator.pub"},
+		// An offline key makes the check write a file, which a cancelled check removes.
+		Policy: installmanifest.SignerPolicy{PublicKey: "operator.pub", OfflineKey: true},
 	}
 	seed := installmanifest.BundleDescriptor{Repository: "example.org/nvke/seed", Digest: pin, DeploymentTool: installmanifest.Helmfile}
 	diagnostics := writerFunc(func(p []byte) (int, error) { cancel(); return len(p), nil })
