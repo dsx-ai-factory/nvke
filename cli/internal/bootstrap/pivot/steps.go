@@ -21,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/spirehandover"
+	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
 	api "github.com/dsx-ai-factory/nvke/controller/api"
 )
 
@@ -239,8 +240,8 @@ func (p *pivot) moveCAPI(ctx context.Context) error {
 			}
 		}
 	}
-	move := []string{"move", "--kubeconfig", p.seed.kubeconfig, "--to-kubeconfig", p.site.kubeconfig, "--namespace", managementNamespace}
-	if out, err := p.runner.Run(ctx, "clusterctl", move...); err != nil {
+	clusterctl := extcmd.Clusterctl{Run: p.runner.Run}
+	if out, err := clusterctl.Move(ctx, p.seed.kubeconfig, p.site.kubeconfig, managementNamespace); err != nil {
 		return fmt.Errorf("clusterctl move: %w\n%s", err, out)
 	}
 	p.log.Info("moved the Cluster API objects to the site", "cluster", p.cfg.ClusterName)

@@ -457,7 +457,7 @@ type ExecCommandRunner struct{}
 
 // Run implements CommandRunner.
 func (ExecCommandRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
-	return extcmd.New(name, args...).CombinedOutput(ctx)
+	return extcmd.RunOnHost(ctx, name, args...)
 }
 
 // Engine deploys the controller and waits for it to report healthy.
@@ -836,8 +836,7 @@ func (e *Engine) applyTenantCredentials(ctx context.Context, kubeconfigPath stri
 	defer cleanup()
 
 	e.log.Info("applying the tenant node credentials", "namespace", cweNamespace, "secret", dgxcTenantSecret)
-	if out, err := e.Runner.Run(ctx, "kubectl", "--kubeconfig", kubeconfigPath,
-		"apply", "--server-side", "--force-conflicts", "-f", file); err != nil {
+	if out, err := e.kubectl(kubeconfigPath).ApplyServerSide(ctx, file); err != nil {
 		return fmt.Errorf("controllerdeploy: applying the tenant credentials: %w\n%s", err, out)
 	}
 	return nil
@@ -847,8 +846,7 @@ func (e *Engine) applyTenantCredentials(ctx context.Context, kubeconfigPath stri
 // a file or a directory, so the controller can resolve an release from them.
 func (e *Engine) applyReleases(ctx context.Context, kubeconfigPath, path string) error {
 	e.log.Info("applying the release manifests", "path", path)
-	if out, err := e.Runner.Run(ctx, "kubectl", "--kubeconfig", kubeconfigPath,
-		"apply", "--server-side", "--force-conflicts", "-f", path); err != nil {
+	if out, err := e.kubectl(kubeconfigPath).ApplyServerSide(ctx, path); err != nil {
 		return fmt.Errorf("controllerdeploy: applying the release manifests at %s: %w\n%s", path, err, out)
 	}
 	return nil
@@ -972,8 +970,7 @@ func (e *Engine) publishCWEExternally(
 	defer cleanup()
 
 	e.log.Info("publishing the controller api for the host", "namespace", cweNamespace, "port", port)
-	if out, err := e.Runner.Run(ctx, "kubectl", "--kubeconfig", kubeconfigPath,
-		"-n", cweNamespace, "apply", "-f", manifest); err != nil {
+	if out, err := e.kubectl(kubeconfigPath).Apply(ctx, cweNamespace, manifest); err != nil {
 		return fmt.Errorf("controllerdeploy: publishing the controller api with %s: %w\n%s", cweNodePortFile, err, out)
 	}
 	return nil
@@ -1003,7 +1000,7 @@ func (e *Engine) WaitReady(ctx context.Context, kubeconfigPath string, timeout t
 	var lastOut string
 	var lastErr error
 	for {
-		out, err := e.Runner.Run(ctx, "kubectl", "--kubeconfig", kubeconfigPath, "get", "--raw", proxyPath)
+		out, err := e.kubectl(kubeconfigPath).GetRaw(ctx, proxyPath)
 		lastOut, lastErr = out, err
 		if err == nil {
 			var resp readyzResponse
@@ -1026,14 +1023,17 @@ func (e *Engine) WaitReady(ctx context.Context, kubeconfigPath string, timeout t
 	}
 }
 
+func (e *Engine) kubectl(kubeconfigPath string) extcmd.Kubectl {
+	return extcmd.Kubectl{Run: e.Runner.Run, Kubeconfig: kubeconfigPath}
+}
+
 // helm runs the helm CLI with kubeconfigPath and args.
 func (e *Engine) helm(ctx context.Context, kubeconfigPath string, args ...string) (string, error) {
-	fullArgs := append([]string{"--kubeconfig", kubeconfigPath}, args...)
 	// The credentials are in values files, not arguments. Masking the registered
 	// ones anyway keeps a future argument that carries one out of the error.
 	shown := redact.Text(strings.Join(args, " "))
 	for attempt := 1; ; attempt++ {
-		out, err := e.Runner.Run(ctx, "helm", fullArgs...)
+		out, err := extcmd.Helm{Run: e.Runner.Run, Kubeconfig: kubeconfigPath}.Command(ctx, args...)
 		out = redact.Text(out)
 		if err == nil {
 			return out, nil
@@ -1394,8 +1394,7 @@ func (e *Engine) publishSpireExternally(ctx context.Context, kubeconfigPath stri
 	defer cleanup()
 
 	e.log.Info("publishing SPIRE for out-of-cluster hosts", "namespace", spireNamespace)
-	if out, err := e.Runner.Run(ctx, "kubectl", "--kubeconfig", kubeconfigPath,
-		"-n", spireNamespace, "apply", "-f", manifest); err != nil {
+	if out, err := e.kubectl(kubeconfigPath).Apply(ctx, spireNamespace, manifest); err != nil {
 		return fmt.Errorf("controllerdeploy: publishing SPIRE with %s: %w\n%s", spireNodePortFile, err, out)
 	}
 	return nil
@@ -1443,7 +1442,7 @@ func (e *Engine) TenantKubeconfig(
 
 func (e *Engine) tenantKubeconfigOnce(ctx context.Context, kubeconfigPath, clusterName string) ([]byte, error) {
 	secret := clusterName + "-kubeconfig"
-	out, err := e.Runner.Run(ctx, "kubectl", "--kubeconfig", kubeconfigPath,
+	out, err := e.kubectl(kubeconfigPath).Command(ctx,
 		"-n", tenantSecretsNamespace, "get", "secret", secret,
 		"-o", "jsonpath={.data.value}")
 	if err != nil {
@@ -1499,7 +1498,7 @@ func (e *Engine) DumpDiagnostics(ctx context.Context, kubeconfigPath, dir string
 	}
 	defer e.removeStaging(staging)
 
-	if _, err := e.Runner.Run(ctx, "kubectl", "--kubeconfig", kubeconfigPath,
+	if _, err := e.kubectl(kubeconfigPath).Command(ctx,
 		"cluster-info", "dump", "--all-namespaces", "--output-directory", staging); err != nil {
 		e.log.Warn("cluster-info dump did not complete", "err", err)
 	}
@@ -1508,7 +1507,7 @@ func (e *Engine) DumpDiagnostics(ctx context.Context, kubeconfigPath, dir string
 		"all-resources.txt":  {"get", "all,events", "-A", "-o", "wide"},
 		"pods-described.txt": {"describe", "pods", "-A"},
 	} {
-		out, err := e.Runner.Run(ctx, "kubectl", append([]string{"--kubeconfig", kubeconfigPath}, args...)...)
+		out, err := e.kubectl(kubeconfigPath).Command(ctx, args...)
 		if err != nil {
 			out += "\n" + err.Error()
 		}
@@ -1517,7 +1516,7 @@ func (e *Engine) DumpDiagnostics(ctx context.Context, kubeconfigPath, dir string
 		}
 	}
 
-	out, err := e.Runner.Run(ctx, "helm", "--kubeconfig", kubeconfigPath, "list", "-A")
+	out, err := extcmd.Helm{Run: e.Runner.Run, Kubeconfig: kubeconfigPath}.ListAllNamespaces(ctx)
 	if err != nil {
 		out += "\n" + err.Error()
 	}

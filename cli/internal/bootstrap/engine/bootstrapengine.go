@@ -207,6 +207,12 @@ func (ExecCommandRunner) Run(ctx context.Context, env map[string]string, name st
 	return cmd.CombinedOutput(ctx)
 }
 
+func (e *Engine) kind() extcmd.Kind {
+	return extcmd.Kind{Run: func(ctx context.Context, name string, args ...string) (string, error) {
+		return e.Runner.Run(ctx, kindEnv(), name, args...)
+	}}
+}
+
 // Cluster is a created, running bootstrap Kind cluster.
 type Cluster struct {
 	Name           string
@@ -256,25 +262,22 @@ func (e *Engine) Create(ctx context.Context, cfg Config) (*Cluster, error) {
 	}
 	defer cleanup()
 
-	args := []string{
-		"create", "cluster",
-		"--name", cfg.ClusterName,
-		"--config", configPath,
-		// --retain suppresses kind's own cleanup of a failed create. Without
+	cluster := extcmd.KindCluster{
+		Name:   cfg.ClusterName,
+		Config: configPath,
+		// Retain suppresses kind's own cleanup of a failed create. Without
 		// it kind deletes the node container as it exits, which takes the
 		// kubelet journal and the control-plane static pod logs with it — so
 		// a `kubeadm init` that never brings the API server up reports only
 		// "connection refused" and leaves nothing to explain why. The failure
 		// path below collects those and then deletes, so a caller sees the
 		// same end state as before, minus the missing evidence.
-		"--retain",
-	}
-	if cfg.WaitReady > 0 {
-		args = append(args, "--wait", cfg.WaitReady.String())
+		Retain: true,
+		Wait:   cfg.WaitReady,
 	}
 
 	e.log.Info("creating bootstrap kind cluster", "bootstrap_kind_cluster", cfg.ClusterName)
-	if out, err := e.Runner.Run(ctx, kindEnv(), "kind", args...); err != nil {
+	if out, err := e.kind().CreateCluster(ctx, cluster); err != nil {
 		e.cleanUpFailedCreate(ctx, cfg)
 		return nil, fmt.Errorf("kind create cluster %s: %w\n%s", cfg.ClusterName, err, out)
 	}
@@ -329,7 +332,7 @@ func (e *Engine) Delete(ctx context.Context, clusterName string) error {
 	}
 
 	e.log.Info("deleting bootstrap kind cluster", "bootstrap_kind_cluster", clusterName)
-	out, err := e.Runner.Run(ctx, kindEnv(), "kind", "delete", "cluster", "--name", clusterName)
+	out, err := e.kind().DeleteCluster(ctx, clusterName)
 	if err != nil {
 		return fmt.Errorf("kind delete cluster %s: %w\n%s", clusterName, err, out)
 	}
@@ -341,7 +344,7 @@ func (e *Engine) Delete(ctx context.Context, clusterName string) error {
 // created it, the same way create/delete/load are, so this only sees clusters
 // created through containerd.
 func (e *Engine) Exists(ctx context.Context, clusterName string) (bool, error) {
-	out, err := e.Runner.Run(ctx, kindEnv(), "kind", "get", "clusters")
+	out, err := e.kind().Clusters(ctx)
 	if err != nil {
 		// kind returns exit code 1 with "No kind clusters found." on stderr
 		// when none exist — that is not a failure of the query itself.
@@ -375,8 +378,7 @@ func (e *Engine) Kubeconfig(ctx context.Context, clusterName string) (string, er
 	}
 	path := filepath.Join(dir, "config")
 
-	out, err := e.Runner.Run(ctx, kindEnv(),
-		"kind", "export", "kubeconfig", "--name", clusterName, "--kubeconfig", path)
+	out, err := e.kind().ExportKubeconfig(ctx, clusterName, path)
 	if err != nil {
 		_ = os.RemoveAll(dir)
 		return "", fmt.Errorf("kind export kubeconfig %s: %w\n%s", clusterName, err, out)
@@ -413,7 +415,7 @@ func (e *Engine) LoadImage(ctx context.Context, clusterName, image string) error
 	}
 	defer cleanup()
 
-	out, err := e.Runner.Run(ctx, kindEnv(), "kind", "load", "image-archive", archivePath, "--name", clusterName)
+	out, err := e.kind().LoadImageArchive(ctx, clusterName, archivePath)
 	if err != nil {
 		return fmt.Errorf("kind load image-archive %s into %s: %w\n%s", image, clusterName, err, out)
 	}

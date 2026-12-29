@@ -63,7 +63,7 @@ type CommandRunner interface {
 type execRunner struct{}
 
 func (execRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
-	return extcmd.New(name, args...).CombinedOutput(ctx)
+	return extcmd.RunOnHost(ctx, name, args...)
 }
 
 // Config is the input to Run.
@@ -223,7 +223,7 @@ func (h *handover) run(ctx context.Context) error {
 
 // kubectl runs kubectl against c in the SPIRE namespace.
 func (h *handover) kubectl(ctx context.Context, c *cluster, args ...string) (string, error) {
-	out, err := h.runner.Run(ctx, "kubectl", append([]string{"--kubeconfig", c.kubeconfig, "-n", h.cfg.Namespace}, args...)...)
+	out, err := extcmd.Kubectl{Run: h.runner.Run, Kubeconfig: c.kubeconfig}.Command(ctx, append([]string{"-n", h.cfg.Namespace}, args...)...)
 	if err != nil {
 		return out, fmt.Errorf("%s: kubectl %v: %w\n%s", c.name, args, err, out)
 	}

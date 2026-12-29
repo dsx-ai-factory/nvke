@@ -24,7 +24,7 @@ func (e *Engine) EtcdEncryptionKey(
 	clusterID uuid.UUID,
 ) (map[string][]byte, error) {
 	name := etcdkey.SecretName(clusterID)
-	out, err := e.Runner.Run(ctx, "kubectl", "--kubeconfig", kubeconfigPath,
+	out, err := e.kubectl(kubeconfigPath).Command(ctx,
 		"-n", cweNamespace, "get", "secret", name, "-o", "json")
 	if err != nil {
 		return nil, fmt.Errorf("controllerdeploy: reading %s/%s: %w", cweNamespace, name, err)

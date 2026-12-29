@@ -27,6 +27,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
 	"github.com/dsx-ai-factory/nvke/cli/internal/providers"
 	"github.com/dsx-ai-factory/nvke/cli/internal/providers/credentials"
 )
@@ -337,7 +338,7 @@ func findManager(d providers.Provider, deployments []deployment) (deployment, bo
 // least one version. A CRD that exists but is terminating, or has no served
 // version, is not usable and is left out.
 func establishedCRDs(ctx context.Context, r Runner, kubeconfig string) (map[string]bool, error) {
-	out, err := r.Run(ctx, "kubectl", "--kubeconfig", kubeconfig, "get", "crd", "-o", "json")
+	out, err := extcmd.Kubectl{Run: r.Run, Kubeconfig: kubeconfig}.Command(ctx, "get", "crd", "-o", "json")
 	if err != nil {
 		return nil, clusterError("listing CRDs", out, err)
 	}
@@ -390,7 +391,7 @@ func establishedCRDs(ctx context.Context, r Runner, kubeconfig string) (map[stri
 // app.kubernetes.io/name label, which is the set the providers' managers are
 // drawn from.
 func managerDeployments(ctx context.Context, r Runner, kubeconfig string) ([]deployment, error) {
-	out, err := r.Run(ctx, "kubectl", "--kubeconfig", kubeconfig,
+	out, err := extcmd.Kubectl{Run: r.Run, Kubeconfig: kubeconfig}.Command(ctx,
 		"get", "deployments", "--all-namespaces", "-l", "app.kubernetes.io/name", "-o", "json")
 	if err != nil {
 		return nil, clusterError("listing manager deployments", out, err)
@@ -465,7 +466,7 @@ func managerDeployments(ctx context.Context, r Runner, kubeconfig string) ([]dep
 // secretPresent reports whether the named Secret exists. --ignore-not-found
 // makes absence an empty success, so any error is a real failure to look.
 func secretPresent(ctx context.Context, r Runner, kubeconfig, namespace, name string) (bool, error) {
-	out, err := r.Run(ctx, "kubectl", "--kubeconfig", kubeconfig,
+	out, err := extcmd.Kubectl{Run: r.Run, Kubeconfig: kubeconfig}.Command(ctx,
 		"-n", namespace, "get", "secret", name, "--ignore-not-found", "-o", "name")
 	if err != nil {
 		return false, firstLine(out)

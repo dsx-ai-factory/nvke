@@ -68,7 +68,7 @@ type Config struct {
 type execRunner struct{}
 
 func (execRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
-	return extcmd.New(name, args...).CombinedOutput(ctx)
+	return extcmd.RunOnHost(ctx, name, args...)
 }
 
 // cluster is one side of the pivot.
@@ -166,7 +166,7 @@ func (p *pivot) run(ctx context.Context) error {
 
 // kubectl runs kubectl against c.
 func (p *pivot) kubectl(ctx context.Context, c *cluster, args ...string) (string, error) {
-	out, err := p.runner.Run(ctx, "kubectl", append([]string{"--kubeconfig", c.kubeconfig}, args...)...)
+	out, err := extcmd.Kubectl{Run: p.runner.Run, Kubeconfig: c.kubeconfig}.Command(ctx, args...)
 	if err != nil {
 		return out, fmt.Errorf("%s: kubectl %v: %w\n%s", c.name, args, err, out)
 	}
