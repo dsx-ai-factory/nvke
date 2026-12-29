@@ -22,6 +22,7 @@ import (
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/registry"
 
+	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile"
 	"github.com/dsx-ai-factory/nvke/cli/internal/ocifile"
 )
 
@@ -40,6 +41,12 @@ const (
 
 // bundleTypes lists the bundle types in the order they are fetched.
 var bundleTypes = []BundleType{SeedBundle, ManagementPlaneBundle}
+
+// DeploymentTool names a deployment tool as an install manifest spells it.
+type DeploymentTool string
+
+// Helmfile deploys a bundle with the helmfile binary. It is the only supported deployment tool.
+const Helmfile DeploymentTool = "helmfile"
 
 // BundleDescriptor identifies a bundle by a pinned OCI manifest or by a local archive.
 // Exactly one of Repository and LocalArchive is set.
@@ -73,11 +80,10 @@ type SignerPolicy struct {
 // Verified is false for an unsigned local archive.
 // Components names what the bundle installs. A Helmfile bundle lists its release names.
 type FetchedBundle struct {
-	Directory      string
-	Verified       bool
-	DeploymentTool DeploymentTool
-	Components     []string
-	tempDir        string // Holds Directory and the files of the signature check.
+	Directory  string
+	Verified   bool
+	Components []string
+	tempDir    string // Holds Directory and the files of the signature check.
 }
 
 // Remove deletes the unpacked files of the bundle.
@@ -89,12 +95,11 @@ func (b FetchedBundle) Remove() error {
 type selectedBundle struct {
 	bundleType BundleType
 	descriptor BundleDescriptor
-	tool       DeploymentToolFuncs
 	archive    []byte
 }
 
 // FetchBundles downloads every bundle in selected, verifies the signature of each registry bundle
-// and unpacks each bundle with its deployment tool. It returns the fetched bundle of each type.
+// and unpacks each bundle. It returns the fetched bundle of each type.
 // The caller removes each one with Remove. diagnostics receives the output of Cosign and
 // a warning for each unsigned bundle.
 func (f BundleFetcher) FetchBundles(
@@ -171,20 +176,19 @@ func (f BundleFetcher) checkSelection(selected map[BundleType]BundleDescriptor) 
 		if !ok {
 			continue
 		}
-		tool, err := LookupDeploymentTool(d.DeploymentTool)
-		if err == nil {
-			err = f.checkDescriptor(d)
-		}
-		if err != nil {
+		if err := f.checkDescriptor(d); err != nil {
 			return nil, fmt.Errorf("%s bundle %s: %w", bundleType, d.Digest, err)
 		}
-		bundles = append(bundles, selectedBundle{bundleType: bundleType, descriptor: d, tool: tool})
+		bundles = append(bundles, selectedBundle{bundleType: bundleType, descriptor: d})
 	}
 	return bundles, nil
 }
 
 // checkDescriptor rejects a descriptor that cannot be fetched. It reads nothing.
 func (f BundleFetcher) checkDescriptor(d BundleDescriptor) error {
+	if d.DeploymentTool != Helmfile {
+		return fmt.Errorf("unsupported deployment tool %q, expected %q", d.DeploymentTool, Helmfile)
+	}
 	pin := digest.Digest(d.Digest)
 	if err := pin.Validate(); err != nil {
 		return fmt.Errorf("expected a pinned SHA-256 digest: %w", err)
@@ -245,8 +249,8 @@ func (f BundleFetcher) download(ctx context.Context, b selectedBundle) ([]byte, 
 	if err != nil {
 		return nil, fmt.Errorf("read bundle from %s: %w", d.Repository, err)
 	}
-	if got, layer := file.Manifest.ArtifactType, file.Manifest.Layers[0].MediaType; got != artifactType || layer != b.tool.BundleMediaType {
-		return nil, fmt.Errorf("expected artifact type %s with a %s layer, got %s with a %s layer", artifactType, b.tool.BundleMediaType, got, layer)
+	if got, layer := file.Manifest.ArtifactType, file.Manifest.Layers[0].MediaType; got != artifactType || layer != helmfile.BundleMediaType {
+		return nil, fmt.Errorf("expected artifact type %s with a %s layer, got %s with a %s layer", artifactType, helmfile.BundleMediaType, got, layer)
 	}
 	return file.Bytes, nil
 }
@@ -296,14 +300,14 @@ func (f BundleFetcher) verifyAndUnpack(ctx context.Context, parent string, b sel
 		}
 	}
 	dir := filepath.Join(root, string(b.bundleType))
-	components, err := b.tool.Unpack(ctx, b.archive, dir)
+	components, err := helmfile.Unpack(ctx, b.archive, dir)
 	if err != nil {
 		return FetchedBundle{}, err
 	}
 	if !signed {
 		fmt.Fprintf(diagnostics, "%s bundle %s is unsigned; install is unverified\n", b.bundleType, d.Digest)
 	}
-	return FetchedBundle{Directory: dir, Verified: signed, DeploymentTool: d.DeploymentTool, Components: components, tempDir: root}, nil
+	return FetchedBundle{Directory: dir, Verified: signed, Components: components, tempDir: root}, nil
 }
 
 // emptyTrustedRoot is a Sigstore trusted root with no CA and no transparency log.

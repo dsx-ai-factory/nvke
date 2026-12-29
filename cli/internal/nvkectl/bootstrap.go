@@ -1292,13 +1292,7 @@ func deployAndWaitForCWE(
 	cwe := controllerdeploy.New(cweRunner, logger)
 	if seedBundle, ok := bundles[installmanifest.SeedBundle]; ok {
 		logger.Info("deploying the seed bundle onto bootstrap kind cluster", "bootstrap_kind_cluster", cluster.Name)
-		tool, err := installmanifest.LookupDeploymentTool(seedBundle.DeploymentTool)
-		if err != nil {
-			return err
-		}
-		seedNVKEDeployer := nvkedeploy.BundleDeployer{
-			BundleDir: seedBundle.Directory, Kubeconfig: cluster.KubeconfigPath, Diagnostics: os.Stderr, DeploymentTool: tool.Deploy,
-		}
+		seedNVKEDeployer := nvkedeploy.BundleDeployer{BundleDir: seedBundle.Directory, Kubeconfig: cluster.KubeconfigPath, Diagnostics: os.Stderr}
 		if err := seedNVKEDeployer.Deploy(ctx); err != nil {
 			return fmt.Errorf("deploying the seed bundle: %w", err)
 		}
