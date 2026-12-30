@@ -365,7 +365,7 @@ bootstrapping a new cluster.
 
 ### Bootstrap cluster
 
-**`kind create cluster nvkectl-bootstrap: exit status 1`**
+**`kind create cluster ...: exit status 1`**
 
 Read the command output and `bootstrap-cluster-create-failure.txt`. Check
 containerd is running, your user can reach its socket, and required host
