@@ -24,6 +24,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/clientcmd"
 	oras "oras.land/oras-go/v2"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/controllerdeploy"
@@ -124,6 +126,10 @@ type bootstrapSiteOptions struct {
 	// client built from the cluster's kubeconfig; tests replace it.
 	untaintControlPlane func(ctx context.Context, kubeconfigPath string, logger *slog.Logger) ([]string, error)
 
+	// bootstrapKubeClient builds the client that reads Secrets from the bootstrap kind
+	// cluster. Nil builds it from the kubeconfig of that cluster; tests replace it.
+	bootstrapKubeClient func(kubeconfigPath string) (kubernetes.Interface, error)
+
 	// lookPath finds the host binaries the command requires. Nil uses exec.LookPath; tests replace it.
 	lookPath func(string) (string, error)
 
@@ -134,6 +140,21 @@ type bootstrapSiteOptions struct {
 
 	// openRepository opens the repository a bundle is downloaded from. Nil uses deploypath.Registries; tests replace it.
 	openRepository func(string) (oras.ReadOnlyTarget, error)
+}
+
+func (o *bootstrapSiteOptions) kubeClient(kubeconfigPath string) (kubernetes.Interface, error) {
+	if o.bootstrapKubeClient != nil {
+		return o.bootstrapKubeClient(kubeconfigPath)
+	}
+	cfg, err := clientcmd.BuildConfigFromFlags("", kubeconfigPath)
+	if err != nil {
+		return nil, fmt.Errorf("loading the kubeconfig of the bootstrap kind cluster %s: %w", kubeconfigPath, err)
+	}
+	kube, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("building a client of the bootstrap kind cluster: %w", err)
+	}
+	return kube, nil
 }
 
 const (
@@ -840,8 +861,11 @@ func saveEtcdEncryptionKey(
 
 	readCtx, cancel := context.WithTimeout(ctx, etcdKeyReadTimeout)
 	defer cancel()
-	data, err := controllerdeploy.New(opts.cweRunner, logger).
-		EtcdEncryptionKey(readCtx, bootstrapCluster.KubeconfigPath, clusterID)
+	kube, err := opts.kubeClient(bootstrapCluster.KubeconfigPath)
+	if err != nil {
+		return fail(err)
+	}
+	data, err := controllerdeploy.EtcdEncryptionKey(readCtx, kube, clusterID)
 	if err != nil {
 		return fail(err)
 	}
@@ -910,8 +934,11 @@ func writeTenantKubeconfig(
 ) (string, error) {
 	path := siteKubeconfigPath(clusterName, opts)
 
-	adminConf, err := controllerdeploy.New(opts.cweRunner, logger).
-		TenantKubeconfig(ctx, bootstrapCluster.KubeconfigPath, clusterName, opts.kubeconfigTimeout)
+	kube, err := opts.kubeClient(bootstrapCluster.KubeconfigPath)
+	if err != nil {
+		return "", err
+	}
+	adminConf, err := controllerdeploy.TenantKubeconfig(ctx, kube, clusterName, opts.kubeconfigTimeout)
 	if err != nil {
 		return "", fmt.Errorf("reading the kubeconfig of cluster %q: %w", clusterName, err)
 	}

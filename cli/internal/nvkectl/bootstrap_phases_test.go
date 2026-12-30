@@ -97,7 +97,8 @@ func happyPathOptions(t *testing.T) *bootstrapSiteOptions {
 	return &bootstrapSiteOptions{
 		siteSpec:            writeSiteSpec(t, validSiteSpec),
 		bootstrapRunner:     fakeBootstrapRunner{},
-		cweRunner:           newFakeCWERunner(t),
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		kubeconfigOut:       filepath.Join(t.TempDir(), "nvke-site.kubeconfig"),
 		lookPath:            runtimeOnPath,
 		dialContext:         refuseDial,
@@ -376,7 +377,7 @@ func TestRunBootstrapSiteEndsEveryPhaseWhenInterrupted(t *testing.T) {
 	runner := &recordingRunner{next: fakeBootstrapRunner{}}
 	opts := happyPathOptions(t)
 	opts.bootstrapRunner = runner
-	opts.cweRunner = cancelingCWERunner{fakeCWERunner: newFakeCWERunner(t), cancel: cancel}
+	opts.cweRunner = cancelingCWERunner{fakeCWERunner: fakeCWERunner{}, cancel: cancel}
 	opts.diagnosticsDir = filepath.Join(t.TempDir(), "cluster-diagnostics")
 
 	got := runPhasedWith(base, t, opts)

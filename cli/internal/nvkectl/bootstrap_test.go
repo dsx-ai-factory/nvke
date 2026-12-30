@@ -6,7 +6,6 @@ package nvkectl
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -32,11 +31,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	certificatesv1 "k8s.io/api/certificates/v1"
+	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/kubernetes/scheme"
+	clienttesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 	oras "oras.land/oras-go/v2"
@@ -60,30 +65,10 @@ import (
 // succeeds, and every `kubectl get --raw .../readyz` call reports healthy
 // immediately, so runBootstrapSite's controller deploy step can be exercised
 // without a real helm binary, kubectl binary or cluster.
-type fakeCWERunner struct {
-	kubeconfig []byte
-}
-
-func newFakeCWERunner(t *testing.T) fakeCWERunner {
-	t.Helper()
-	return fakeCWERunner{kubeconfig: fakeSiteKubeconfig(t)}
-}
+type fakeCWERunner struct{}
 
 func (r fakeCWERunner) Run(_ context.Context, name string, args ...string) (string, error) {
 	joined := strings.Join(args, " ")
-	if name == "kubectl" && strings.Contains(joined, "jsonpath={.data.value}") {
-		// The Secret the controller publishes the finished cluster's kubeconfig in.
-		kc := r.kubeconfig
-		if len(kc) == 0 {
-			kc = []byte("apiVersion: v1\nkind: Config\n")
-		}
-		return base64.StdEncoding.EncodeToString(kc), nil
-	}
-	if name == "kubectl" && strings.Contains(joined, "get secret etcd-encryption-key-") {
-		// The Secret the controller keeps the cluster's etcd encryption key in.
-		return `{"apiVersion":"v1","kind":"Secret","data":{"active":"` +
-			base64.StdEncoding.EncodeToString([]byte(fakeEtcdKey)) + `","active-since":"MQ=="}}`, nil
-	}
 	if name == "kubectl" && strings.Contains(joined, "readyz") {
 		return `{"status":"ok","checks":{"database":"ok","temporal":"ok"}}`, nil
 	}
@@ -97,6 +82,54 @@ func (r fakeCWERunner) Run(_ context.Context, name string, args ...string) (stri
 const fakeBreakglassCertPEM = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"
 
 var kubeAPICodecs = serializer.NewCodecFactory(scheme.Scheme)
+
+// bootstrapSecrets serves the Secrets a bootstrap reads from the bootstrap kind
+// cluster: the kubeconfig of the finished cluster and its etcd encryption key.
+type bootstrapSecrets struct {
+	// kubeconfig is the kubeconfig the controller publishes. Nil means it is never published.
+	kubeconfig []byte
+	// etcdKeyErr fails the read of the key Secret.
+	etcdKeyErr error
+
+	mu   sync.Mutex
+	read []string
+}
+
+func newBootstrapSecrets(t *testing.T) *bootstrapSecrets {
+	t.Helper()
+	return &bootstrapSecrets{kubeconfig: fakeSiteKubeconfig(t)}
+}
+
+func (b *bootstrapSecrets) client(string) (kubernetes.Interface, error) {
+	kube := fake.NewClientset()
+	kube.PrependReactor("get", "secrets", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		namespace, name := action.GetNamespace(), action.(clienttesting.GetAction).GetName()
+		b.mu.Lock()
+		b.read = append(b.read, namespace+"/"+name)
+		b.mu.Unlock()
+
+		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}}
+		switch {
+		case strings.HasPrefix(name, "etcd-encryption-key-") && b.etcdKeyErr != nil:
+			return true, nil, b.etcdKeyErr
+		case strings.HasPrefix(name, "etcd-encryption-key-"):
+			secret.Data = map[string][]byte{"active": []byte(fakeEtcdKey), "active-since": []byte("1")}
+		case strings.HasSuffix(name, "-kubeconfig") && b.kubeconfig != nil:
+			secret.Data = map[string][]byte{"value": b.kubeconfig}
+		default:
+			return true, nil, apierrors.NewNotFound(schema.GroupResource{Resource: "secrets"}, name)
+		}
+		return true, secret, nil
+	})
+	return kube, nil
+}
+
+// readSecret reports whether a Secret whose name holds fragment was read.
+func (b *bootstrapSecrets) readSecret(fragment string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.ContainsFunc(b.read, func(secret string) bool { return strings.Contains(secret, fragment) })
+}
 
 // fakeSiteKubeconfig is an admin.conf that points at an httptest kube-apiserver.
 // That server signs kube-apiserver-client CSRs so bootstrap can run
@@ -455,7 +488,8 @@ func TestRunBootstrapSiteCreatesTheCluster(t *testing.T) {
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            writeSiteSpec(t, validSiteSpec),
 		bootstrapRunner:     runner,
-		cweRunner:           newFakeCWERunner(t),
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		kubeconfigOut:       kubeconfigOut,
 		lookPath:            runtimeOnPath,
 		dialContext:         refuseDial,
@@ -502,7 +536,8 @@ func TestRunBootstrapSiteWritesIssuedBreakglassKubeconfig(t *testing.T) {
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            writeSiteSpec(t, validSiteSpec),
 		bootstrapRunner:     fakeBootstrapRunner{},
-		cweRunner:           newFakeCWERunner(t),
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		kubeconfigOut:       kubeconfigOut,
 		lookPath:            runtimeOnPath,
 		dialContext:         refuseDial,
@@ -544,7 +579,8 @@ func TestRunBootstrapSiteRetainsBootstrapClusterWhenSpireEntryDumpFails(t *testi
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            writeSiteSpec(t, validSiteSpec),
 		bootstrapRunner:     runner,
-		cweRunner:           newFakeCWERunner(t),
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		kubeconfigOut:       filepath.Join(t.TempDir(), "nvke-site.kubeconfig"),
 		lookPath:            runtimeOnPath,
 		dialContext:         refuseDial,
@@ -571,7 +607,8 @@ func TestRunBootstrapSiteSkipsSpireEntryDumpWhenMTLSDisabled(t *testing.T) {
 		siteSpec:            writeSiteSpec(t, validSiteSpec),
 		disableMTLS:         true,
 		bootstrapRunner:     fakeBootstrapRunner{},
-		cweRunner:           newFakeCWERunner(t),
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		kubeconfigOut:       filepath.Join(t.TempDir(), "nvke-site.kubeconfig"),
 		lookPath:            runtimeOnPath,
 		dialContext:         refuseDial,
@@ -603,7 +640,8 @@ func TestRunBootstrapSiteFailsWhenTheClusterNeverComesUp(t *testing.T) {
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            writeSiteSpec(t, validSiteSpec),
 		bootstrapRunner:     runner,
-		cweRunner:           newFakeCWERunner(t),
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		clusterTimeout:      5 * time.Millisecond,
 		kubeconfigOut:       filepath.Join(t.TempDir(), "unused.kubeconfig"),
 		lookPath:            runtimeOnPath,
@@ -633,7 +671,8 @@ func TestRunBootstrapSiteRetainsClusterWhenKubeconfigIsNotPublished(t *testing.T
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            writeSiteSpec(t, validSiteSpec),
 		bootstrapRunner:     runner,
-		cweRunner:           missingKubeconfigRunner{},
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: (&bootstrapSecrets{}).client,
 		kubeconfigTimeout:   5 * time.Millisecond,
 		kubeconfigOut:       filepath.Join(t.TempDir(), "unused.kubeconfig"),
 		lookPath:            runtimeOnPath,
@@ -715,7 +754,8 @@ func TestRunBootstrapSiteUsesNerdctl(t *testing.T) {
 	_ = runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            writeSiteSpec(t, validSiteSpec),
 		bootstrapRunner:     runner,
-		cweRunner:           newFakeCWERunner(t),
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		kubeconfigOut:       filepath.Join(t.TempDir(), "nvke-site.kubeconfig"),
 		lookPath:            runtimeOnPath,
 		dialContext:         refuseDial,
@@ -741,9 +781,10 @@ func TestRunBootstrapSiteRequiresNerdctlOnPath(t *testing.T) {
 
 	runner := &recordingRunner{next: fakeBootstrapRunner{}}
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
-		siteSpec:        writeSiteSpec(t, validSiteSpec),
-		bootstrapRunner: runner,
-		cweRunner:       newFakeCWERunner(t),
+		siteSpec:            writeSiteSpec(t, validSiteSpec),
+		bootstrapRunner:     runner,
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		lookPath: func(name string) (string, error) {
 			return "", fmt.Errorf("exec: %q: %w", name, exec.ErrNotFound)
 		},
@@ -822,7 +863,8 @@ func TestRunBootstrapSiteDefaultsImagesToTheLocalBuild(t *testing.T) {
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            writeSiteSpec(t, validSiteSpec),
 		bootstrapRunner:     runner,
-		cweRunner:           newFakeCWERunner(t),
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		kubeconfigOut:       filepath.Join(t.TempDir(), "site.kubeconfig"),
 		lookPath:            runtimeOnPath,
 		dialContext:         refuseDial,
@@ -851,7 +893,8 @@ func TestRunBootstrapSiteUsesTheImageFlags(t *testing.T) {
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:                 writeSiteSpec(t, validSiteSpec),
 		bootstrapRunner:          runner,
-		cweRunner:                newFakeCWERunner(t),
+		cweRunner:                fakeCWERunner{},
+		bootstrapKubeClient:      newBootstrapSecrets(t).client,
 		kubeconfigOut:            filepath.Join(t.TempDir(), "site.kubeconfig"),
 		lookPath:                 runtimeOnPath,
 		dialContext:              refuseDial,
@@ -921,7 +964,8 @@ func TestRunBootstrapSiteRefusesMissingLocalImageBeforeCreate(t *testing.T) {
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            writeSiteSpec(t, validSiteSpec),
 		bootstrapRunner:     runner,
-		cweRunner:           newFakeCWERunner(t),
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		lookPath:            runtimeOnPath,
 		dialContext:         refuseDial,
 		untaintControlPlane: skipUntaint,
@@ -957,7 +1001,8 @@ func TestRunBootstrapSiteRefusesAMissingProfilesImageWithItsOwnRemedy(t *testing
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            writeSiteSpec(t, validSiteSpec),
 		bootstrapRunner:     runner,
-		cweRunner:           newFakeCWERunner(t),
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		lookPath:            runtimeOnPath,
 		dialContext:         refuseDial,
 		untaintControlPlane: skipUntaint,
@@ -1002,12 +1047,13 @@ func TestRunBootstrapSiteRefusesAProfilesImageTheDeployWouldRefuse(t *testing.T)
 
 			runner := &recordingRunner{next: fakeBootstrapRunner{}}
 			err = runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
-				siteSpec:         spec,
-				bootstrapRunner:  runner,
-				cweRunner:        newFakeCWERunner(t),
-				lookPath:         runtimeOnPath,
-				dialContext:      refuseDial,
-				encryptionKeyOut: filepath.Join(t.TempDir(), "key.json"),
+				siteSpec:            spec,
+				bootstrapRunner:     runner,
+				cweRunner:           fakeCWERunner{},
+				bootstrapKubeClient: newBootstrapSecrets(t).client,
+				lookPath:            runtimeOnPath,
+				dialContext:         refuseDial,
+				encryptionKeyOut:    filepath.Join(t.TempDir(), "key.json"),
 			})
 			if err == nil || !strings.Contains(err.Error(), "other than latest") {
 				t.Errorf("real run error = %v, want the latest tag refused", err)
@@ -1129,7 +1175,8 @@ func TestRunBootstrapSite_DiagnosticsOnlyOnRealFailures(t *testing.T) {
 			siteSpec:            writeSiteSpec(t, validSiteSpec),
 			diagnosticsDir:      dir,
 			bootstrapRunner:     fakeBootstrapRunner{},
-			cweRunner:           newFakeCWERunner(t),
+			cweRunner:           fakeCWERunner{},
+			bootstrapKubeClient: newBootstrapSecrets(t).client,
 			kubeconfigOut:       filepath.Join(t.TempDir(), "nvke-site.kubeconfig"),
 			lookPath:            runtimeOnPath,
 			dialContext:         refuseDial,
@@ -1155,7 +1202,8 @@ func TestRunBootstrapSite_DiagnosticsOnlyOnRealFailures(t *testing.T) {
 			diagnosticsDir:      dir,
 			collectDiagnostics:  true,
 			bootstrapRunner:     fakeBootstrapRunner{},
-			cweRunner:           newFakeCWERunner(t),
+			cweRunner:           fakeCWERunner{},
+			bootstrapKubeClient: newBootstrapSecrets(t).client,
 			kubeconfigOut:       filepath.Join(t.TempDir(), "nvke-site.kubeconfig"),
 			lookPath:            runtimeOnPath,
 			dialContext:         refuseDial,
@@ -1184,6 +1232,7 @@ func TestRunBootstrapSite_DiagnosticsOnlyOnRealFailures(t *testing.T) {
 			diagnosticsDir:      dir,
 			bootstrapRunner:     fakeBootstrapRunner{},
 			cweRunner:           unhealthyCWERunner{},
+			bootstrapKubeClient: newBootstrapSecrets(t).client,
 			lookPath:            runtimeOnPath,
 			dialContext:         refuseDial,
 			untaintControlPlane: skipUntaint,
@@ -1207,15 +1256,6 @@ func (u unhealthyCWERunner) Run(ctx context.Context, name string, args ...string
 		return `{"status":"starting"}`, nil
 	}
 	return u.fakeCWERunner.Run(ctx, name, args...)
-}
-
-type missingKubeconfigRunner struct{ fakeCWERunner }
-
-func (r missingKubeconfigRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
-	if name == "kubectl" && strings.Contains(strings.Join(args, " "), "jsonpath={.data.value}") {
-		return "Error from server (NotFound): secret not found", errors.New("exit status 1")
-	}
-	return r.fakeCWERunner.Run(ctx, name, args...)
 }
 
 // TestRunBootstrapSiteWaitsForEveryControlPlaneNode: a cluster reports
@@ -1245,9 +1285,10 @@ func TestRunBootstrapSiteWaitsForEveryControlPlaneNode(t *testing.T) {
 
 			runner := &recordingRunner{next: fakeBootstrapRunner{}}
 			err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
-				siteSpec:        writeSiteSpec(t, threeNodeSiteSpec),
-				bootstrapRunner: runner,
-				cweRunner:       newFakeCWERunner(t),
+				siteSpec:            writeSiteSpec(t, threeNodeSiteSpec),
+				bootstrapRunner:     runner,
+				cweRunner:           fakeCWERunner{},
+				bootstrapKubeClient: newBootstrapSecrets(t).client,
 				// Longer than the 5ms the timeout-only tests above use. This
 				// one asserts the error names how many nodes joined, so the
 				// first read of the fake API has to land before the deadline.
@@ -1296,7 +1337,8 @@ func TestRunBootstrapSiteTearsDownOnceEveryNodeHasJoined(t *testing.T) {
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            writeSiteSpec(t, threeNodeSiteSpec),
 		bootstrapRunner:     runner,
-		cweRunner:           newFakeCWERunner(t),
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		kubeconfigOut:       filepath.Join(t.TempDir(), "nvke-site.kubeconfig"),
 		lookPath:            runtimeOnPath,
 		dialContext:         refuseDial,
@@ -1317,19 +1359,6 @@ func TestRunBootstrapSiteTearsDownOnceEveryNodeHasJoined(t *testing.T) {
 // fakeEtcdKey is the key material fakeCWERunner serves. Tests assert it
 // reaches the file on disk and nothing else.
 const fakeEtcdKey = "fake-etcd-key-material"
-
-// missingEtcdKeyRunner fails the key Secret read with output that a leaking
-// error would carry.
-type missingEtcdKeyRunner struct{ fakeCWERunner }
-
-const leakedEtcdKeyOutput = "OUTPUT-THAT-MUST-NOT-APPEAR"
-
-func (r missingEtcdKeyRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
-	if name == "kubectl" && strings.Contains(strings.Join(args, " "), "get secret etcd-encryption-key-") {
-		return leakedEtcdKeyOutput, errors.New("exit status 1")
-	}
-	return r.fakeCWERunner.Run(ctx, name, args...)
-}
 
 // recordingCWERunner records every controllerdeploy command so a test can assert one
 // was never issued.
@@ -1364,7 +1393,8 @@ func TestRunBootstrapSiteSavesTheEtcdEncryptionKey(t *testing.T) {
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            writeSiteSpec(t, validSiteSpec),
 		bootstrapRunner:     runner,
-		cweRunner:           newFakeCWERunner(t),
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		kubeconfigOut:       filepath.Join(t.TempDir(), "site.kubeconfig"),
 		encryptionKeyOut:    keyOut,
 		lookPath:            runtimeOnPath,
@@ -1432,7 +1462,8 @@ func TestRunBootstrapSiteRetainsClusterWhenKeyCaptureFails(t *testing.T) {
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            writeSiteSpec(t, validSiteSpec),
 		bootstrapRunner:     runner,
-		cweRunner:           missingEtcdKeyRunner{fakeCWERunner: newFakeCWERunner(t)},
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: (&bootstrapSecrets{kubeconfig: fakeSiteKubeconfig(t), etcdKeyErr: errors.New("the API server is not reachable")}).client,
 		kubeconfigOut:       kubeconfigOut,
 		encryptionKeyOut:    keyOut,
 		lookPath:            runtimeOnPath,
@@ -1459,7 +1490,7 @@ func TestRunBootstrapSiteRetainsClusterWhenKeyCaptureFails(t *testing.T) {
 			t.Errorf("error %q does not contain %q", err, want)
 		}
 	}
-	for _, unwanted := range []string{leakedEtcdKeyOutput, "kind delete cluster"} {
+	for _, unwanted := range []string{fakeEtcdKey, "kind delete cluster"} {
 		if strings.Contains(err.Error(), unwanted) {
 			t.Errorf("error %q contains %q", err, unwanted)
 		}
@@ -1500,11 +1531,12 @@ func TestRunBootstrapSiteSkipsKeyCaptureWhenEncryptionIsOff(t *testing.T) {
 	startFakeCWEAPI(t, true)
 
 	keyOut := filepath.Join(t.TempDir(), "key.json")
-	cwe := &recordingCWERunner{next: newFakeCWERunner(t)}
+	secrets := newBootstrapSecrets(t)
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            writeSiteSpec(t, strings.Replace(validSiteSpec, "  k8sVersion:", "  etcdEncryption: false\n  k8sVersion:", 1)),
 		bootstrapRunner:     &recordingRunner{next: fakeBootstrapRunner{}},
-		cweRunner:           cwe,
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: secrets.client,
 		kubeconfigOut:       filepath.Join(t.TempDir(), "site.kubeconfig"),
 		encryptionKeyOut:    keyOut,
 		lookPath:            runtimeOnPath,
@@ -1517,8 +1549,8 @@ func TestRunBootstrapSiteSkipsKeyCaptureWhenEncryptionIsOff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runBootstrapSite: %v", err)
 	}
-	if cwe.saw("etcd-encryption-key-") {
-		t.Errorf("the key Secret was read for an unencrypted cluster; calls: %v", cwe.calls)
+	if secrets.readSecret("etcd-encryption-key-") {
+		t.Errorf("the key Secret was read for an unencrypted cluster; read: %v", secrets.read)
 	}
 	if _, statErr := os.Stat(keyOut); statErr == nil {
 		t.Error("a key file was written for an unencrypted cluster")
@@ -1538,7 +1570,8 @@ func TestRunBootstrapSiteRefusesAnExistingKeyFile(t *testing.T) {
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            writeSiteSpec(t, validSiteSpec),
 		bootstrapRunner:     runner,
-		cweRunner:           newFakeCWERunner(t),
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		encryptionKeyOut:    keyOut,
 		lookPath:            runtimeOnPath,
 		dialContext:         refuseDial,
@@ -1575,11 +1608,12 @@ func TestRunBootstrapSiteRefusesHostsServingAControlPlane(t *testing.T) {
 
 	runner := &recordingRunner{next: fakeBootstrapRunner{}}
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
-		siteSpec:         writeSiteSpec(t, threeNodeSiteSpec),
-		bootstrapRunner:  runner,
-		cweRunner:        newFakeCWERunner(t),
-		encryptionKeyOut: filepath.Join(t.TempDir(), "key.json"),
-		lookPath:         runtimeOnPath,
+		siteSpec:            writeSiteSpec(t, threeNodeSiteSpec),
+		bootstrapRunner:     runner,
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
+		encryptionKeyOut:    filepath.Join(t.TempDir(), "key.json"),
+		lookPath:            runtimeOnPath,
 		dialContext: func(_ context.Context, _, address string) (net.Conn, error) {
 			if address != "10.0.0.2:6443" {
 				return nil, errors.New("connection refused")
@@ -1682,7 +1716,8 @@ func TestRunBootstrapSiteNicoLeftoverClusterSaysToReleaseInstancesFirst(t *testi
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            nicoSiteSpecFile(t),
 		bootstrapRunner:     &recordingRunner{next: leftoverKindRunner{}},
-		cweRunner:           newFakeCWERunner(t),
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		encryptionKeyOut:    filepath.Join(t.TempDir(), "key.json"),
 		lookPath:            runtimeOnPath,
 		dialContext:         refuseDial,
@@ -1721,7 +1756,8 @@ func TestRunBootstrapSiteNicoSpireDumpFailureIsAdvisedAsAJoinedCluster(t *testin
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            nicoSiteSpecFile(t),
 		bootstrapRunner:     runner,
-		cweRunner:           newFakeCWERunner(t),
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		kubeconfigOut:       filepath.Join(t.TempDir(), "nvke-site.kubeconfig"),
 		encryptionKeyOut:    filepath.Join(t.TempDir(), "key.json"),
 		lookPath:            runtimeOnPath,
@@ -1763,7 +1799,8 @@ func TestRunBootstrapSiteNicoSuccessKeepsTheSeed(t *testing.T) {
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            nicoSiteSpecFile(t),
 		bootstrapRunner:     runner,
-		cweRunner:           newFakeCWERunner(t),
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		kubeconfigOut:       filepath.Join(t.TempDir(), "nvke-site.kubeconfig"),
 		encryptionKeyOut:    filepath.Join(t.TempDir(), "key.json"),
 		lookPath:            runtimeOnPath,
@@ -1787,11 +1824,12 @@ func TestRunBootstrapSiteNicoRefusesWhenTheVIPAlreadyAnswers(t *testing.T) {
 	var dialed []string
 	runner := &recordingRunner{next: fakeBootstrapRunner{}}
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
-		siteSpec:         nicoSiteSpecFile(t),
-		bootstrapRunner:  runner,
-		cweRunner:        newFakeCWERunner(t),
-		encryptionKeyOut: filepath.Join(t.TempDir(), "key.json"),
-		lookPath:         runtimeOnPath,
+		siteSpec:            nicoSiteSpecFile(t),
+		bootstrapRunner:     runner,
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
+		encryptionKeyOut:    filepath.Join(t.TempDir(), "key.json"),
+		lookPath:            runtimeOnPath,
 		dialContext: func(_ context.Context, _, address string) (net.Conn, error) {
 			dialed = append(dialed, address)
 			if address != "10.0.0.100:6443" {
@@ -2054,7 +2092,8 @@ func TestRunBootstrapSiteRefusesWhileAnEarlierBootstrapClusterRuns(t *testing.T)
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            writeSiteSpec(t, validSiteSpec),
 		bootstrapRunner:     runner,
-		cweRunner:           newFakeCWERunner(t),
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		encryptionKeyOut:    filepath.Join(t.TempDir(), "key.json"),
 		lookPath:            runtimeOnPath,
 		dialContext:         refuseDial,
@@ -2092,14 +2131,15 @@ func TestRunBootstrapSiteRemovesTheControlPlaneTaint(t *testing.T) {
 	kubeconfigOut := filepath.Join(t.TempDir(), "nvke-site.kubeconfig")
 	untaintedWith := ""
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
-		siteSpec:         writeSiteSpec(t, validSiteSpec),
-		bootstrapRunner:  &recordingRunner{next: fakeBootstrapRunner{}},
-		cweRunner:        newFakeCWERunner(t),
-		kubeconfigOut:    kubeconfigOut,
-		encryptionKeyOut: filepath.Join(t.TempDir(), "key.json"),
-		lookPath:         runtimeOnPath,
-		dialContext:      refuseDial,
-		dumpSpireEntries: func(context.Context, string, string) (int, error) { return 0, nil },
+		siteSpec:            writeSiteSpec(t, validSiteSpec),
+		bootstrapRunner:     &recordingRunner{next: fakeBootstrapRunner{}},
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
+		kubeconfigOut:       kubeconfigOut,
+		encryptionKeyOut:    filepath.Join(t.TempDir(), "key.json"),
+		lookPath:            runtimeOnPath,
+		dialContext:         refuseDial,
+		dumpSpireEntries:    func(context.Context, string, string) (int, error) { return 0, nil },
 		untaintControlPlane: func(_ context.Context, kubeconfigPath string, _ *slog.Logger) ([]string, error) {
 			untaintedWith = kubeconfigPath
 			return []string{"node1"}, nil
@@ -2124,16 +2164,17 @@ func TestRunBootstrapSiteReportsAnUntaintFailure(t *testing.T) {
 	keyOut := filepath.Join(t.TempDir(), "key.json")
 	spireEntriesDumped := false
 	runner := &recordingRunner{next: fakeBootstrapRunner{}}
-	cwe := &recordingCWERunner{next: newFakeCWERunner(t)}
+	cwe := &recordingCWERunner{next: fakeCWERunner{}}
 	var out bytes.Buffer
 	err := runBootstrapSite(context.Background(), &out, &bootstrapSiteOptions{
-		siteSpec:         writeSiteSpec(t, validSiteSpec),
-		bootstrapRunner:  runner,
-		cweRunner:        cwe,
-		kubeconfigOut:    kubeconfigOut,
-		encryptionKeyOut: keyOut,
-		lookPath:         runtimeOnPath,
-		dialContext:      refuseDial,
+		siteSpec:            writeSiteSpec(t, validSiteSpec),
+		bootstrapRunner:     runner,
+		cweRunner:           cwe,
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
+		kubeconfigOut:       kubeconfigOut,
+		encryptionKeyOut:    keyOut,
+		lookPath:            runtimeOnPath,
+		dialContext:         refuseDial,
 		dumpSpireEntries: func(context.Context, string, string) (int, error) {
 			spireEntriesDumped = true
 			return 1, nil
@@ -2606,12 +2647,13 @@ func TestRequireIsolatedRuntimeCNI(t *testing.T) {
 func TestBootstrapControlPlaneVIPOverrideReachesController(t *testing.T) {
 	setBootstrapEnv(t)
 	startFakeCWEAPIWithNodes(t, true, 3, 3)
-	runner := &recordingCWERunner{next: newFakeCWERunner(t)}
+	runner := &recordingCWERunner{next: fakeCWERunner{}}
 	body := strings.Replace(threeNodeSiteSpec, "  controlPlaneVIP: 10.0.0.100\n", "", 1)
 	err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:                    writeSiteSpec(t, body),
 		bootstrapRunner:             fakeBootstrapRunner{},
 		cweRunner:                   runner,
+		bootstrapKubeClient:         newBootstrapSecrets(t).client,
 		kubeconfigOut:               filepath.Join(t.TempDir(), "site.kubeconfig"),
 		lookPath:                    runtimeOnPath,
 		dialContext:                 refuseDial,
@@ -2919,13 +2961,14 @@ func TestRunBootstrapSiteRequiresCAPNICoInTheSeedBundleOfANICoSite(t *testing.T)
 			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
 			kind := &recordingRunner{next: leftoverKindRunner{}}
 			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
-				siteSpec:         nicoSiteSpecFile(t),
-				bootstrapRunner:  kind,
-				cweRunner:        newFakeCWERunner(t),
-				encryptionKeyOut: filepath.Join(t.TempDir(), "key.json"),
-				lookPath:         runtimeOnPath,
-				dialContext:      refuseDial,
-				openRepository:   func(string) (oras.ReadOnlyTarget, error) { return store, nil },
+				siteSpec:            nicoSiteSpecFile(t),
+				bootstrapRunner:     kind,
+				cweRunner:           fakeCWERunner{},
+				bootstrapKubeClient: newBootstrapSecrets(t).client,
+				encryptionKeyOut:    filepath.Join(t.TempDir(), "key.json"),
+				lookPath:            runtimeOnPath,
+				dialContext:         refuseDial,
+				openRepository:      func(string) (oras.ReadOnlyTarget, error) { return store, nil },
 			})
 			require.ErrorContains(t, err, tt.want)
 			require.Equal(t, tt.kindRan, len(kind.calls) > 0, "Kind runs only after the seed bundle passed the check")
@@ -3036,12 +3079,13 @@ func TestRunBootstrapSiteDeploysTheSeedBundle(t *testing.T) {
 	t.Setenv("TMPDIR", bundles)
 
 	kind := &recordingRunner{next: seedKindRunner{api: nvkedeploytest.ServeKubernetesAPI(t)}}
-	cwe := &recordingCWERunner{next: newFakeCWERunner(t)}
+	cwe := &recordingCWERunner{next: fakeCWERunner{}}
 	kubeconfigOut := filepath.Join(t.TempDir(), "nvke-site.kubeconfig")
 	err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
 		siteSpec:            writeSiteSpec(t, validSiteSpec),
 		bootstrapRunner:     kind,
 		cweRunner:           cwe,
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
 		kubeconfigOut:       kubeconfigOut,
 		lookPath:            runtimeOnPath,
 		dialContext:         refuseDial,

@@ -20,7 +20,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -38,6 +37,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/manifest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/sitespec"
@@ -1409,8 +1410,8 @@ func (e *Engine) publishSpireExternally(ctx context.Context, kubeconfigPath stri
 }
 
 // TenantKubeconfig waits up to timeout for the asynchronously published admin
-// kubeconfig for clusterName and returns it. A non-positive timeout uses the
-// package default.
+// kubeconfig for clusterName and returns it. kube is a client of the cluster
+// the controller runs in. A non-positive timeout uses the package default.
 //
 // The controller writes it as a Secret in nvke-system, which is also the namespace it puts
 // the cluster's CAPI objects in — so this is the same Secret Cluster API
@@ -1420,11 +1421,7 @@ func (e *Engine) publishSpireExternally(ctx context.Context, kubeconfigPath stri
 // It is the plain admin kubeconfig. The controller only rewrites it to a SPIRE exec-auth
 // kubeconfig when OIDC authentication is enabled on the cluster, which a
 // bootstrap does not turn on (see nvkeOIDCAuth in manifests/controller-values.yaml).
-func (e *Engine) TenantKubeconfig(
-	ctx context.Context,
-	kubeconfigPath, clusterName string,
-	timeout time.Duration,
-) ([]byte, error) {
+func TenantKubeconfig(ctx context.Context, kube kubernetes.Interface, clusterName string, timeout time.Duration) ([]byte, error) {
 	if timeout <= 0 {
 		timeout = defaultTenantKubeconfigTimeout
 	}
@@ -1433,7 +1430,7 @@ func (e *Engine) TenantKubeconfig(
 
 	var lastErr error
 	for {
-		kubeconfig, err := e.tenantKubeconfigOnce(ctx, kubeconfigPath, clusterName)
+		kubeconfig, err := tenantKubeconfigOnce(ctx, kube, clusterName)
 		if err == nil {
 			return kubeconfig, nil
 		}
@@ -1448,20 +1445,17 @@ func (e *Engine) TenantKubeconfig(
 	}
 }
 
-func (e *Engine) tenantKubeconfigOnce(ctx context.Context, kubeconfigPath, clusterName string) ([]byte, error) {
-	secret := clusterName + "-kubeconfig"
-	out, err := e.kubectl(kubeconfigPath).In(tenantSecretsNamespace).GetSecretValue(ctx, secret, "value")
+func tenantKubeconfigOnce(ctx context.Context, kube kubernetes.Interface, clusterName string) ([]byte, error) {
+	name := clusterName + "-kubeconfig"
+	secret, err := kube.CoreV1().Secrets(tenantSecretsNamespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("controllerdeploy: reading %s/%s: %w", tenantSecretsNamespace, secret, err)
+		return nil, fmt.Errorf("controllerdeploy: reading %s/%s: %w", tenantSecretsNamespace, name, err)
 	}
-	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(out))
-	if err != nil {
-		return nil, fmt.Errorf("controllerdeploy: decoding %s/%s: %w", tenantSecretsNamespace, secret, err)
+	kubeconfig := secret.Data["value"]
+	if len(kubeconfig) == 0 {
+		return nil, fmt.Errorf("controllerdeploy: %s/%s holds an empty kubeconfig", tenantSecretsNamespace, name)
 	}
-	if len(decoded) == 0 {
-		return nil, fmt.Errorf("controllerdeploy: %s/%s holds an empty kubeconfig", tenantSecretsNamespace, secret)
-	}
-	return decoded, nil
+	return kubeconfig, nil
 }
 
 // DumpDiagnostics writes everything the cluster can say about why a bootstrap

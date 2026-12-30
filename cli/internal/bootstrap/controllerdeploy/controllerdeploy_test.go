@@ -6,7 +6,6 @@ package controllerdeploy
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -24,6 +23,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.yaml.in/yaml/v3"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/manifest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/sitespec"
@@ -320,22 +326,32 @@ func TestTenantKubeconfigRetriesUntilPublished(t *testing.T) {
 	tenantKubeconfigPollInterval = time.Millisecond
 	t.Cleanup(func() { tenantKubeconfigPollInterval = oldInterval })
 
-	runner := &fakeRunner{outputs: []fakeOutput{
-		{output: "Error from server (NotFound)", err: errors.New("exit status 1")},
-		{output: "temporary API failure", err: errors.New("exit status 1")},
-		{output: base64.StdEncoding.EncodeToString([]byte("apiVersion: v1\nkind: Config\n"))},
-	}}
-	got, err := New(runner, nil).TenantKubeconfig(
-		context.Background(), "/tmp/kubeconfig", "nvke-site", time.Second,
-	)
+	published := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "nvke-system", Name: "nvke-site-kubeconfig"},
+		Data:       map[string][]byte{"value": []byte("apiVersion: v1\nkind: Config\n")},
+	}
+	kube := fake.NewClientset(published)
+	attempts := 0
+	kube.PrependReactor("get", "secrets", func(clienttesting.Action) (bool, runtime.Object, error) {
+		attempts++
+		switch attempts {
+		case 1:
+			return true, nil, apierrors.NewNotFound(schema.GroupResource{Resource: "secrets"}, published.Name)
+		case 2:
+			return true, nil, errors.New("temporary API failure")
+		}
+		return false, nil, nil
+	})
+
+	got, err := TenantKubeconfig(context.Background(), kube, "nvke-site", time.Second)
 	if err != nil {
 		t.Fatalf("TenantKubeconfig returned error: %v", err)
 	}
 	if !strings.Contains(string(got), "kind: Config") {
 		t.Errorf("TenantKubeconfig = %q, want a kubeconfig", got)
 	}
-	if len(runner.calls) != 3 {
-		t.Errorf("TenantKubeconfig made %d attempts, want 3", len(runner.calls))
+	if attempts != 3 {
+		t.Errorf("TenantKubeconfig made %d attempts, want 3", attempts)
 	}
 }
 
@@ -344,17 +360,11 @@ func TestTenantKubeconfigTimesOutWithLastError(t *testing.T) {
 	tenantKubeconfigPollInterval = time.Millisecond
 	t.Cleanup(func() { tenantKubeconfigPollInterval = oldInterval })
 
-	runner := &fakeRunner{outputs: []fakeOutput{{
-		output: "Error from server (NotFound): secrets \"nke-site-kubeconfig\" not found",
-		err:    errors.New("exit status 1"),
-	}}}
-	_, err := New(runner, nil).TenantKubeconfig(
-		context.Background(), "/tmp/kubeconfig", "nvke-site", 5*time.Millisecond,
-	)
+	_, err := TenantKubeconfig(context.Background(), fake.NewClientset(), "nvke-site", 5*time.Millisecond)
 	if err == nil {
 		t.Fatal("TenantKubeconfig did not time out")
 	}
-	for _, want := range []string{"not published within", "NotFound"} {
+	for _, want := range []string{"not published within", `secrets "nvke-site-kubeconfig" not found`} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not contain %q", err, want)
 		}

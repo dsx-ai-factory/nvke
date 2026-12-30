@@ -5,61 +5,55 @@ package controllerdeploy
 
 import (
 	"context"
-	"encoding/base64"
-	"errors"
-	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/etcdkey"
 )
+
+func keySecret(id uuid.UUID, data map[string][]byte) *corev1.Secret {
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "nvke-controller", Name: etcdkey.SecretName(id)},
+		Data:       data,
+	}
+}
 
 func TestEtcdEncryptionKey(t *testing.T) {
 	id := uuid.New()
-	active := base64.StdEncoding.EncodeToString([]byte("key-bytes"))
-	runner := &fakeRunner{outputs: []fakeOutput{{
-		output: `{"apiVersion":"v1","kind":"Secret","data":{"active":"` + active + `","active-since":"MQ=="}}`,
-	}}}
+	kube := fake.NewClientset(keySecret(id, map[string][]byte{"active": []byte("key-bytes"), "active-since": []byte("1")}))
 
-	data, err := New(runner, slog.Default()).EtcdEncryptionKey(context.Background(), "/kube.conf", id)
+	data, err := EtcdEncryptionKey(context.Background(), kube, id)
 	if err != nil {
 		t.Fatalf("EtcdEncryptionKey: %v", err)
 	}
 	if string(data["active"]) != "key-bytes" {
-		t.Errorf("active = %q, want decoded key bytes", data["active"])
+		t.Errorf("active = %q, want the key bytes", data["active"])
 	}
 	if string(data["active-since"]) != "1" {
 		t.Errorf("active-since = %q, want %q", data["active-since"], "1")
 	}
-
-	if len(runner.calls) != 1 {
-		t.Fatalf("calls = %d, want 1", len(runner.calls))
-	}
-	args := strings.Join(runner.calls[0].args, " ")
-	for _, want := range []string{"--kubeconfig /kube.conf", "-n nvke-controller", "get secret etcd-encryption-key-" + id.String(), "-o json"} {
-		if !strings.Contains(args, want) {
-			t.Errorf("kubectl args %q do not contain %q", args, want)
-		}
-	}
 }
 
-// TestEtcdEncryptionKeyErrorsCarryNoOutput: this read's output is the key, so
-// unlike the package's other kubectl reads, a failure must not quote it.
-func TestEtcdEncryptionKeyErrorsCarryNoOutput(t *testing.T) {
-	const leaked = "OUTPUT-THAT-MUST-NOT-APPEAR"
-	for name, out := range map[string]fakeOutput{
-		"command failed":  {output: leaked, err: errors.New("exit status 1")},
-		"not json":        {output: leaked},
-		"no active field": {output: `{"data":{"pending":"` + base64.StdEncoding.EncodeToString([]byte(leaked)) + `"}}`},
+// The Secret holds the key, so no error quotes its data.
+func TestEtcdEncryptionKeyErrorsCarryNoSecretData(t *testing.T) {
+	const leaked = "DATA-THAT-MUST-NOT-APPEAR"
+	id := uuid.New()
+	for name, kube := range map[string]*fake.Clientset{
+		"no secret":       fake.NewClientset(),
+		"no active field": fake.NewClientset(keySecret(id, map[string][]byte{"pending": []byte(leaked)})),
 	} {
-		runner := &fakeRunner{outputs: []fakeOutput{out}}
-		_, err := New(runner, slog.Default()).EtcdEncryptionKey(context.Background(), "/kube.conf", uuid.New())
+		_, err := EtcdEncryptionKey(context.Background(), kube, id)
 		if err == nil {
 			t.Errorf("%s: expected an error", name)
 			continue
 		}
 		if strings.Contains(err.Error(), leaked) {
-			t.Errorf("%s: error %q carries the command output", name, err)
+			t.Errorf("%s: error %q carries the data of the Secret", name, err)
 		}
 	}
 }
