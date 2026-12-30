@@ -15,51 +15,14 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/providers"
 	"github.com/dsx-ai-factory/nvke/cli/internal/providers/credentials"
+	"github.com/dsx-ai-factory/nvke/cli/internal/providers/inspect/inspecttest"
 )
 
-// fakeRunner answers kubectl calls by matching on the arguments, not on the
-// order they arrive in. Dispatching by call index would let a test pass while
-// the code under test asked the cluster an entirely different question.
-type fakeRunner struct {
-	// responses maps a substring of the joined args to the output returned.
-	responses map[string]string
-	// failures maps the same to an error, with the output returned alongside.
-	failures map[string]string
-	calls    [][]string
-}
-
-func (f *fakeRunner) Run(_ context.Context, name string, args ...string) (string, error) {
-	f.calls = append(f.calls, append([]string{name}, args...))
-	joined := strings.Join(args, " ")
-	for match, out := range f.failures {
-		if strings.Contains(joined, match) {
-			return out, errors.New("exit status 1")
-		}
+// clientsOf returns a factory of the clients of cluster.
+func clientsOf(cluster *inspecttest.Cluster) ClientsFactory {
+	return func(string) (Clients, error) {
+		return Clients{Kube: cluster.Kube(), Dynamic: cluster.Dynamic()}, nil
 	}
-	for match, out := range f.responses {
-		if strings.Contains(joined, match) {
-			return out, nil
-		}
-	}
-	return "", errors.New("fakeRunner: no scripted response for: " + joined)
-}
-
-// called reports whether any recorded invocation contains every fragment.
-func (f *fakeRunner) called(fragments ...string) bool {
-	for _, c := range f.calls {
-		joined := strings.Join(c, " ")
-		all := true
-		for _, frag := range fragments {
-			if !strings.Contains(joined, frag) {
-				all = false
-				break
-			}
-		}
-		if all {
-			return true
-		}
-	}
-	return false
 }
 
 // unusedLister is a lister factory for tests whose cluster serves no Identity
@@ -188,12 +151,12 @@ func statusFor(t *testing.T, all []Status, typ providers.Type) Status {
 }
 
 func TestInspect_NoCRDsInstalled(t *testing.T) {
-	r := &fakeRunner{responses: map[string]string{
-		"get crd":         emptyList,
-		"get deployments": emptyList,
+	r := &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs:        emptyList,
+		inspecttest.ListDeployments: emptyList,
 	}}
 
-	got, err := Inspect(context.Background(), r, unusedLister(t), kubeconfig(t))
+	got, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), kubeconfig(t))
 	if err != nil {
 		t.Fatalf("Inspect returned an error for a cluster with no providers: %v", err)
 	}
@@ -205,20 +168,20 @@ func TestInspect_NoCRDsInstalled(t *testing.T) {
 			t.Errorf("%s state = %s, want %s", s.Type, s.State, StateNotInstalled)
 		}
 	}
-	if r.called("get secret") {
+	if r.Requested(inspecttest.GetSecret) {
 		t.Error("probed for a Secret even though no provider was installed")
 	}
 }
 
 func TestInspect_OneInstalledOneNot(t *testing.T) {
 	nico := supported(t, providers.TypeNico)
-	r := &fakeRunner{responses: map[string]string{
-		"get crd":         crdJSON(nico.CRDNames...),
-		"get deployments": emptyList,
-		"get secret":      "",
+	r := &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs:        crdJSON(nico.CRDNames...),
+		inspecttest.ListDeployments: emptyList,
+		inspecttest.GetSecret:       "",
 	}}
 
-	got, err := Inspect(context.Background(), r, unusedLister(t), kubeconfig(t))
+	got, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), kubeconfig(t))
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
@@ -235,12 +198,12 @@ func TestInspect_CRDNotEstablished(t *testing.T) {
 	notEstablished := `{"items":[{"metadata":{"name":"` + nico.CRDNames[0] + `"},` +
 		`"spec":{"versions":[{"served":true}]},` +
 		`"status":{"conditions":[{"type":"Established","status":"False"}]}}]}`
-	r := &fakeRunner{responses: map[string]string{
-		"get crd":         notEstablished,
-		"get deployments": emptyList,
+	r := &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs:        notEstablished,
+		inspecttest.ListDeployments: emptyList,
 	}}
 
-	got, err := Inspect(context.Background(), r, unusedLister(t), kubeconfig(t))
+	got, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), kubeconfig(t))
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
@@ -254,12 +217,12 @@ func TestInspect_CRDNoServedVersion(t *testing.T) {
 	unserved := `{"items":[{"metadata":{"name":"` + nico.CRDNames[0] + `"},` +
 		`"spec":{"versions":[{"served":false}]},` +
 		`"status":{"conditions":[{"type":"Established","status":"True"}]}}]}`
-	r := &fakeRunner{responses: map[string]string{
-		"get crd":         unserved,
-		"get deployments": emptyList,
+	r := &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs:        unserved,
+		inspecttest.ListDeployments: emptyList,
 	}}
 
-	got, err := Inspect(context.Background(), r, unusedLister(t), kubeconfig(t))
+	got, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), kubeconfig(t))
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
@@ -270,13 +233,13 @@ func TestInspect_CRDNoServedVersion(t *testing.T) {
 
 func TestInspect_ConfiguredWhenManagerAvailable(t *testing.T) {
 	nico := supported(t, providers.TypeNico)
-	r := &fakeRunner{responses: map[string]string{
-		"get crd":         crdJSON(nico.CRDNames...),
-		"get deployments": deployJSON("capnico-system", "controller-manager", nico.AppName, true, 1, 1, ""),
-		"get secret":      "secret/nico-credentials\n",
+	r := &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs:        crdJSON(nico.CRDNames...),
+		inspecttest.ListDeployments: deployJSON("capnico-system", "controller-manager", nico.AppName, true, 1, 1, ""),
+		inspecttest.GetSecret:       "secret/nico-credentials\n",
 	}}
 
-	got, err := Inspect(context.Background(), r, unusedLister(t), kubeconfig(t))
+	got, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), kubeconfig(t))
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
@@ -284,8 +247,8 @@ func TestInspect_ConfiguredWhenManagerAvailable(t *testing.T) {
 	if s.State != StateConfigured {
 		t.Errorf("state = %s (%s), want %s", s.State, s.Detail, StateConfigured)
 	}
-	if !r.called("-n", "capnico-system", "get secret", "nico-credentials") {
-		t.Errorf("did not probe the expected Secret; calls were %v", r.calls)
+	if !r.Requested("get secret capnico-system/nico-credentials") {
+		t.Errorf("did not probe the expected Secret; requests were %v", r.Requests())
 	}
 }
 
@@ -293,13 +256,13 @@ func TestInspect_ConfiguredWhenManagerAvailable(t *testing.T) {
 // produces: CRDs applied and a Secret written, but no controller running.
 func TestInspect_NoManagerDeployment(t *testing.T) {
 	nico := supported(t, providers.TypeNico)
-	r := &fakeRunner{responses: map[string]string{
-		"get crd":         crdJSON(nico.CRDNames...),
-		"get deployments": emptyList,
-		"get secret":      "secret/nico-credentials\n",
+	r := &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs:        crdJSON(nico.CRDNames...),
+		inspecttest.ListDeployments: emptyList,
+		inspecttest.GetSecret:       "secret/nico-credentials\n",
 	}}
 
-	got, err := Inspect(context.Background(), r, unusedLister(t), kubeconfig(t))
+	got, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), kubeconfig(t))
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
@@ -314,13 +277,13 @@ func TestInspect_NoManagerDeployment(t *testing.T) {
 
 func TestInspect_ManagerNotAvailable(t *testing.T) {
 	nico := supported(t, providers.TypeNico)
-	r := &fakeRunner{responses: map[string]string{
-		"get crd":         crdJSON(nico.CRDNames...),
-		"get deployments": deployJSON("capnico-system", "controller-manager", nico.AppName, false, 0, 1, ""),
-		"get secret":      "secret/nico-credentials\n",
+	r := &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs:        crdJSON(nico.CRDNames...),
+		inspecttest.ListDeployments: deployJSON("capnico-system", "controller-manager", nico.AppName, false, 0, 1, ""),
+		inspecttest.GetSecret:       "secret/nico-credentials\n",
 	}}
 
-	got, err := Inspect(context.Background(), r, unusedLister(t), kubeconfig(t))
+	got, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), kubeconfig(t))
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
@@ -338,13 +301,13 @@ func TestInspect_ManagerNotAvailable(t *testing.T) {
 func TestInspect_ManagerFlagsOverrideSecretLocation(t *testing.T) {
 	nico := supported(t, providers.TypeNico)
 	args := `"--provider-credentials-namespace=other-ns","--provider-credentials-secret-name","other-secret"`
-	r := &fakeRunner{responses: map[string]string{
-		"get crd":         crdJSON(nico.CRDNames...),
-		"get deployments": deployJSON("capnico-system", "controller-manager", nico.AppName, true, 1, 1, args),
-		"get secret":      "secret/other-secret\n",
+	r := &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs:        crdJSON(nico.CRDNames...),
+		inspecttest.ListDeployments: deployJSON("capnico-system", "controller-manager", nico.AppName, true, 1, 1, args),
+		inspecttest.GetSecret:       "secret/other-secret\n",
 	}}
 
-	got, err := Inspect(context.Background(), r, unusedLister(t), kubeconfig(t))
+	got, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), kubeconfig(t))
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
@@ -352,8 +315,8 @@ func TestInspect_ManagerFlagsOverrideSecretLocation(t *testing.T) {
 	if s.SecretNamespace != "other-ns" || s.SecretName != "other-secret" {
 		t.Errorf("secret = %s/%s, want other-ns/other-secret", s.SecretNamespace, s.SecretName)
 	}
-	if !r.called("-n", "other-ns", "get secret", "other-secret") {
-		t.Errorf("did not probe the overridden Secret; calls were %v", r.calls)
+	if !r.Requested("get secret other-ns/other-secret") {
+		t.Errorf("did not probe the overridden Secret; requests were %v", r.Requests())
 	}
 }
 
@@ -361,13 +324,13 @@ func TestInspect_ManagerFlagsOverrideSecretLocation(t *testing.T) {
 // carries no recognisable app label, so only the registry's fallback finds it.
 func TestInspect_ManagerFoundByNamespaceAndName(t *testing.T) {
 	nico := supported(t, providers.TypeNico)
-	r := &fakeRunner{responses: map[string]string{
-		"get crd":         crdJSON(nico.CRDNames...),
-		"get deployments": deployJSON("capnico-system", "controller-manager", "something-else", true, 1, 1, ""),
-		"get secret":      "secret/nico-credentials\n",
+	r := &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs:        crdJSON(nico.CRDNames...),
+		inspecttest.ListDeployments: deployJSON("capnico-system", "controller-manager", "something-else", true, 1, 1, ""),
+		inspecttest.GetSecret:       "secret/nico-credentials\n",
 	}}
 
-	got, err := Inspect(context.Background(), r, unusedLister(t), kubeconfig(t))
+	got, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), kubeconfig(t))
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
@@ -381,17 +344,17 @@ func TestInspect_ManagerFoundByNamespaceAndName(t *testing.T) {
 // and it must not fail the whole table.
 func TestInspect_SecretProbeForbidden(t *testing.T) {
 	nico := supported(t, providers.TypeNico)
-	r := &fakeRunner{
-		responses: map[string]string{
-			"get crd":         crdJSON(nico.CRDNames...),
-			"get deployments": deployJSON("capnico-system", "controller-manager", nico.AppName, true, 1, 1, ""),
+	r := &inspecttest.Cluster{
+		Responses: map[string]string{
+			inspecttest.ListCRDs:        crdJSON(nico.CRDNames...),
+			inspecttest.ListDeployments: deployJSON("capnico-system", "controller-manager", nico.AppName, true, 1, 1, ""),
 		},
-		failures: map[string]string{
-			"get secret": `Error from server (Forbidden): secrets "nico-credentials" is forbidden`,
+		Failures: map[string]string{
+			inspecttest.GetSecret: `Error from server (Forbidden): secrets "nico-credentials" is forbidden`,
 		},
 	}
 
-	got, err := Inspect(context.Background(), r, unusedLister(t), kubeconfig(t))
+	got, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), kubeconfig(t))
 	if err != nil {
 		t.Fatalf("Inspect returned an error for an unreadable Secret: %v", err)
 	}
@@ -399,7 +362,7 @@ func TestInspect_SecretProbeForbidden(t *testing.T) {
 	if s.State != StateUnknown {
 		t.Errorf("state = %s, want %s", s.State, StateUnknown)
 	}
-	if !strings.Contains(s.Detail, "Forbidden") {
+	if !strings.Contains(s.Detail, "forbidden") {
 		t.Errorf("detail = %q, want it to carry the reason", s.Detail)
 	}
 	if s := statusFor(t, got, providers.TypeLaunchLayer); s.State != StateNotInstalled {
@@ -411,12 +374,12 @@ func TestInspect_SecretProbeForbidden(t *testing.T) {
 // unauthenticated by design, where a missing Secret is a choice.
 func TestInspect_LaunchLayerUnconfiguredIsNoted(t *testing.T) {
 	ll := supported(t, providers.TypeLaunchLayer)
-	r := &fakeRunner{responses: map[string]string{
-		"get crd":         crdJSON(ll.CRDNames...),
-		"get deployments": emptyList,
+	r := &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs:        crdJSON(ll.CRDNames...),
+		inspecttest.ListDeployments: emptyList,
 	}}
 
-	got, err := Inspect(context.Background(), r, unusedLister(t), kubeconfig(t))
+	got, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), kubeconfig(t))
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
@@ -435,13 +398,13 @@ func TestInspect_LaunchLayerUnconfiguredIsNoted(t *testing.T) {
 func TestInspect_LaunchLayerWithoutBaseURL(t *testing.T) {
 	ll := supported(t, providers.TypeLaunchLayer)
 	args := `"--identity-secret=ll-credentials"`
-	r := &fakeRunner{responses: map[string]string{
-		"get crd":         crdJSON(ll.CRDNames...),
-		"get deployments": deployJSON("capll-system", "mgr", ll.AppName, true, 1, 1, args),
-		"get secret":      "secret/ll-credentials\n",
+	r := &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs:        crdJSON(ll.CRDNames...),
+		inspecttest.ListDeployments: deployJSON("capll-system", "mgr", ll.AppName, true, 1, 1, args),
+		inspecttest.GetSecret:       "secret/ll-credentials\n",
 	}}
 
-	got, err := Inspect(context.Background(), r, unusedLister(t), kubeconfig(t))
+	got, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), kubeconfig(t))
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
@@ -457,13 +420,13 @@ func TestInspect_LaunchLayerWithoutBaseURL(t *testing.T) {
 func TestInspect_LaunchLayerWithBaseURLIsConfigured(t *testing.T) {
 	ll := supported(t, providers.TypeLaunchLayer)
 	args := `"--identity-secret=ll-credentials","--base-url","https://ll.example.com"`
-	r := &fakeRunner{responses: map[string]string{
-		"get crd":         crdJSON(ll.CRDNames...),
-		"get deployments": deployJSON("capll-system", "mgr", ll.AppName, true, 1, 1, args),
-		"get secret":      "secret/ll-credentials\n",
+	r := &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs:        crdJSON(ll.CRDNames...),
+		inspecttest.ListDeployments: deployJSON("capll-system", "mgr", ll.AppName, true, 1, 1, args),
+		inspecttest.GetSecret:       "secret/ll-credentials\n",
 	}}
 
-	got, err := Inspect(context.Background(), r, unusedLister(t), kubeconfig(t))
+	got, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), kubeconfig(t))
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
@@ -476,13 +439,13 @@ func TestInspect_LaunchLayerWithBaseURLIsConfigured(t *testing.T) {
 // endpoint in the credentials Secret, so it must not be judged on manager flags.
 func TestInspect_NicoNeedsNoEndpointFlag(t *testing.T) {
 	nico := supported(t, providers.TypeNico)
-	r := &fakeRunner{responses: map[string]string{
-		"get crd":         crdJSON(nico.CRDNames...),
-		"get deployments": deployJSON("capnico-system", "controller-manager", nico.AppName, true, 1, 1, ""),
-		"get secret":      "secret/nico-credentials\n",
+	r := &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs:        crdJSON(nico.CRDNames...),
+		inspecttest.ListDeployments: deployJSON("capnico-system", "controller-manager", nico.AppName, true, 1, 1, ""),
+		inspecttest.GetSecret:       "secret/nico-credentials\n",
 	}}
 
-	got, err := Inspect(context.Background(), r, unusedLister(t), kubeconfig(t))
+	got, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), kubeconfig(t))
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
@@ -492,23 +455,23 @@ func TestInspect_NicoNeedsNoEndpointFlag(t *testing.T) {
 }
 
 func TestInspect_KubeconfigNotConfigured(t *testing.T) {
-	r := &fakeRunner{}
-	_, err := Inspect(context.Background(), r, unusedLister(t), "")
+	r := &inspecttest.Cluster{}
+	_, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), "")
 	if err == nil {
 		t.Fatal("Inspect accepted an empty kubeconfig")
 	}
 	if !strings.Contains(err.Error(), "config set-site") {
 		t.Errorf("error = %q, want it to name the command that fixes it", err)
 	}
-	if len(r.calls) != 0 {
-		t.Errorf("ran %d commands without a kubeconfig", len(r.calls))
+	if got := r.Requests(); len(got) != 0 {
+		t.Errorf("made %d requests without a kubeconfig", len(got))
 	}
 }
 
 func TestInspect_KubeconfigMissingFile(t *testing.T) {
-	r := &fakeRunner{}
+	r := &inspecttest.Cluster{}
 	missing := filepath.Join(t.TempDir(), "absent.kubeconfig")
-	_, err := Inspect(context.Background(), r, unusedLister(t), missing)
+	_, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), missing)
 	if err == nil {
 		t.Fatal("Inspect accepted a kubeconfig path that does not exist")
 	}
@@ -518,11 +481,11 @@ func TestInspect_KubeconfigMissingFile(t *testing.T) {
 }
 
 func TestInspect_ForbiddenListNamesThePermission(t *testing.T) {
-	r := &fakeRunner{failures: map[string]string{
-		"get crd": `Error from server (Forbidden): customresourcedefinitions is forbidden`,
+	r := &inspecttest.Cluster{Failures: map[string]string{
+		inspecttest.ListCRDs: `Error from server (Forbidden): customresourcedefinitions is forbidden`,
 	}}
 
-	_, err := Inspect(context.Background(), r, unusedLister(t), kubeconfig(t))
+	_, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), kubeconfig(t))
 	if err == nil {
 		t.Fatal("Inspect succeeded despite being unable to list CRDs")
 	}
@@ -531,17 +494,10 @@ func TestInspect_ForbiddenListNamesThePermission(t *testing.T) {
 	}
 }
 
-func TestInspect_KubeconfigPathDoesNotSelectThePermissionMessage(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "forbidden", "kubeconfig")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatalf("creating the kubeconfig directory: %v", err)
-	}
-	if err := os.WriteFile(path, []byte("apiVersion: v1\n"), 0o600); err != nil {
-		t.Fatalf("writing kubeconfig: %v", err)
-	}
-	r := &fakeRunner{failures: map[string]string{"get crd": "The connection to the server was refused"}}
+func TestInspect_RefusedConnectionHasNoPermissionMessage(t *testing.T) {
+	r := &inspecttest.Cluster{Failures: map[string]string{inspecttest.ListCRDs: "the connection to the server was refused"}}
 
-	_, err := Inspect(context.Background(), r, unusedLister(t), path)
+	_, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), kubeconfig(t))
 	if err == nil {
 		t.Fatal("Inspect succeeded despite being unable to list CRDs")
 	}
@@ -550,38 +506,26 @@ func TestInspect_KubeconfigPathDoesNotSelectThePermissionMessage(t *testing.T) {
 	}
 }
 
-// TestInspect_ArgvIsExact pins the questions asked of the cluster. The
-// arguments are the whole behaviour of a command that shells out, so a change
-// here should be deliberate.
-func TestInspect_ArgvIsExact(t *testing.T) {
+// TestInspect_RequestsAreExact pins the questions asked of the cluster.
+func TestInspect_RequestsAreExact(t *testing.T) {
 	nico := supported(t, providers.TypeNico)
-	kc := kubeconfig(t)
-	r := &fakeRunner{responses: map[string]string{
-		"get crd":         crdJSON(nico.CRDNames...),
-		"get deployments": deployJSON("capnico-system", "controller-manager", nico.AppName, true, 1, 1, ""),
-		"get secret":      "secret/nico-credentials\n",
+	r := &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs:        crdJSON(nico.CRDNames...),
+		inspecttest.ListDeployments: deployJSON("capnico-system", "controller-manager", nico.AppName, true, 1, 1, ""),
+		inspecttest.GetSecret:       "secret/nico-credentials\n",
 	}}
 
-	if _, err := Inspect(context.Background(), r, unusedLister(t), kc); err != nil {
+	if _, err := Inspect(context.Background(), clientsOf(r), unusedLister(t), kubeconfig(t)); err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
 
-	want := [][]string{
-		{"kubectl", "--kubeconfig", kc, "get", "crd", "-o", "json"},
-		{"kubectl", "--kubeconfig", kc, "get", "deployments", "--all-namespaces", "-l", "app.kubernetes.io/name", "-o", "json"},
-		{"kubectl", "--kubeconfig", kc, "-n", "capnico-system", "get", "secret", "nico-credentials", "--ignore-not-found", "-o", "name"},
+	want := []string{
+		"list crds",
+		"list deployments in all namespaces with app.kubernetes.io/name",
+		"get secret capnico-system/nico-credentials",
 	}
-	for _, w := range want {
-		found := false
-		for _, c := range r.calls {
-			if strings.Join(c, "\x00") == strings.Join(w, "\x00") {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("expected invocation not made: %v\ngot: %v", w, r.calls)
-		}
+	if got := r.Requests(); !slices.Equal(got, want) {
+		t.Errorf("requests = %q, want %q", got, want)
 	}
 }
 
@@ -611,17 +555,17 @@ func TestFlagValue(t *testing.T) {
 
 func TestInspect_CredentialsComeFromTheIdentityNamingTheSecret(t *testing.T) {
 	nico := supported(t, providers.TypeNico)
-	r := &fakeRunner{responses: map[string]string{
-		"get crd":         nicoWithIdentityCRD(t),
-		"get deployments": deployJSON("capnico-system", "controller-manager", nico.AppName, true, 1, 1, ""),
-		"get secret":      "secret/nico-credentials\n",
+	r := &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs:        nicoWithIdentityCRD(t),
+		inspecttest.ListDeployments: deployJSON("capnico-system", "controller-manager", nico.AppName, true, 1, 1, ""),
+		inspecttest.GetSecret:       "secret/nico-credentials\n",
 	}}
 	ids := &fakeIdentities{identities: []credentials.Identity{
 		checkedIdentity("capnico-system", "nico-credentials", time.Minute, "True", "ValidationSucceeded"),
 	}}
 	newLister, calls := listerOf(ids)
 
-	got, err := Inspect(t.Context(), r, newLister, kubeconfig(t))
+	got, err := Inspect(t.Context(), clientsOf(r), newLister, kubeconfig(t))
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
@@ -646,10 +590,10 @@ func TestInspect_CredentialsComeFromTheIdentityNamingTheSecret(t *testing.T) {
 func TestInspect_CredentialsFollowTheManagersSecretFlags(t *testing.T) {
 	nico := supported(t, providers.TypeNico)
 	args := `"--provider-credentials-namespace=other-ns","--provider-credentials-secret-name","other-secret"`
-	r := &fakeRunner{responses: map[string]string{
-		"get crd":         nicoWithIdentityCRD(t),
-		"get deployments": deployJSON("capnico-system", "controller-manager", nico.AppName, true, 1, 1, args),
-		"get secret":      "secret/other-secret\n",
+	r := &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs:        nicoWithIdentityCRD(t),
+		inspecttest.ListDeployments: deployJSON("capnico-system", "controller-manager", nico.AppName, true, 1, 1, args),
+		inspecttest.GetSecret:       "secret/other-secret\n",
 	}}
 	ids := &fakeIdentities{identities: []credentials.Identity{
 		checkedIdentity("other-ns", "nico-credentials", time.Minute, "True", "ValidationSucceeded"),
@@ -657,7 +601,7 @@ func TestInspect_CredentialsFollowTheManagersSecretFlags(t *testing.T) {
 	}}
 	newLister, _ := listerOf(ids)
 
-	got, err := Inspect(t.Context(), r, newLister, kubeconfig(t))
+	got, err := Inspect(t.Context(), clientsOf(r), newLister, kubeconfig(t))
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}
@@ -672,13 +616,13 @@ func TestInspect_CredentialsFollowTheManagersSecretFlags(t *testing.T) {
 
 func TestInspect_CredentialsReportedWhenTheSecretCannotBeRead(t *testing.T) {
 	nico := supported(t, providers.TypeNico)
-	r := &fakeRunner{
-		responses: map[string]string{
-			"get crd":         nicoWithIdentityCRD(t),
-			"get deployments": deployJSON("capnico-system", "controller-manager", nico.AppName, true, 1, 1, ""),
+	r := &inspecttest.Cluster{
+		Responses: map[string]string{
+			inspecttest.ListCRDs:        nicoWithIdentityCRD(t),
+			inspecttest.ListDeployments: deployJSON("capnico-system", "controller-manager", nico.AppName, true, 1, 1, ""),
 		},
-		failures: map[string]string{
-			"get secret": `Error from server (Forbidden): secrets "nico-credentials" is forbidden`,
+		Failures: map[string]string{
+			inspecttest.GetSecret: `Error from server (Forbidden): secrets "nico-credentials" is forbidden`,
 		},
 	}
 	ids := &fakeIdentities{identities: []credentials.Identity{
@@ -686,7 +630,7 @@ func TestInspect_CredentialsReportedWhenTheSecretCannotBeRead(t *testing.T) {
 	}}
 	newLister, _ := listerOf(ids)
 
-	got, err := Inspect(t.Context(), r, newLister, kubeconfig(t))
+	got, err := Inspect(t.Context(), clientsOf(r), newLister, kubeconfig(t))
 	if err != nil {
 		t.Fatalf("Inspect: %v", err)
 	}

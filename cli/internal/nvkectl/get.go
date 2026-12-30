@@ -6,7 +6,6 @@ package nvkectl
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/controllerdeploy"
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/manifest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/controller/clusters"
 	"github.com/dsx-ai-factory/nvke/cli/internal/controller/nodepools"
@@ -15,6 +14,7 @@ import (
 	operatorcmd "github.com/dsx-ai-factory/nvke/cli/internal/operator/command"
 	providercmd "github.com/dsx-ai-factory/nvke/cli/internal/providers/command"
 	"github.com/dsx-ai-factory/nvke/cli/internal/providers/credentials"
+	"github.com/dsx-ai-factory/nvke/cli/internal/providers/inspect"
 )
 
 func newGetCmd() *cobra.Command {
@@ -25,7 +25,7 @@ func newGetCmd() *cobra.Command {
 	cmd.AddCommand(clusters.NewGetCmd(loadClient))
 	cmd.AddCommand(nodepools.NewGetCmd(loadClient))
 	cmd.AddCommand(operatorcmd.NewGetCmds(loadOperator)...)
-	cmd.AddCommand(providercmd.NewGetCmd(loadSite, controllerdeploy.ExecCommandRunner{}, credentials.NewDynamicLister))
+	cmd.AddCommand(providercmd.NewGetCmd(loadSite, inspect.NewClients, credentials.NewDynamicLister))
 	cmd.AddCommand(mgmtcommand.NewGetKubeconfigCmd(loadSite, newMgmtClient))
 	cmd.AddCommand(newGetBootstrapManifestCmd())
 	return cmd

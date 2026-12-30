@@ -163,7 +163,7 @@ kubeconfig identity needs `get`, `list`, `create` and `delete` on
 `nvkectl get providers` reports which Cluster API infrastructure providers a site
 controller can actually use. It reads the site's Kubernetes cluster directly
 rather than the CWE API, so it needs the kubeconfig registered with
-`nvkectl config set-site --kubeconfig` and `kubectl` on `PATH`.
+`nvkectl config set-site --kubeconfig`.
 
 | State | Meaning |
 |---|---|

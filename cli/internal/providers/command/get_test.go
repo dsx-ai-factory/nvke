@@ -17,22 +17,15 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/config"
 	"github.com/dsx-ai-factory/nvke/cli/internal/providers"
 	"github.com/dsx-ai-factory/nvke/cli/internal/providers/credentials"
+	"github.com/dsx-ai-factory/nvke/cli/internal/providers/inspect"
+	"github.com/dsx-ai-factory/nvke/cli/internal/providers/inspect/inspecttest"
 )
 
-// scriptedRunner answers kubectl calls by matching on the arguments, so a test
-// cannot pass while the command asks the cluster a different question.
-type scriptedRunner struct {
-	responses map[string]string
-}
-
-func (s scriptedRunner) Run(_ context.Context, _ string, args ...string) (string, error) {
-	joined := strings.Join(args, " ")
-	for match, out := range s.responses {
-		if strings.Contains(joined, match) {
-			return out, nil
-		}
+// clientsOf returns a factory of the clients of cluster.
+func clientsOf(cluster *inspecttest.Cluster) inspect.ClientsFactory {
+	return func(string) (inspect.Clients, error) {
+		return inspect.Clients{Kube: cluster.Kube(), Dynamic: cluster.Dynamic()}, nil
 	}
-	return "", errors.New("scriptedRunner: no response for: " + joined)
 }
 
 // siteWithKubeconfig returns a SiteFn pointing at a throwaway kubeconfig.
@@ -48,10 +41,10 @@ func siteWithKubeconfig(t *testing.T) SiteFn {
 }
 
 // emptyCluster reports a site controller with no providers installed.
-func emptyCluster() scriptedRunner {
-	return scriptedRunner{responses: map[string]string{
-		"get crd":         `{"items":[]}`,
-		"get deployments": `{"items":[]}`,
+func emptyCluster() *inspecttest.Cluster {
+	return &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs:        `{"items":[]}`,
+		inspecttest.ListDeployments: `{"items":[]}`,
 	}}
 }
 
@@ -103,25 +96,25 @@ func established(names ...string) string {
 
 // nicoSite reports a site where CAPNICo, its Identity CRD, an available
 // manager and its credentials Secret are all present.
-func nicoSite() scriptedRunner {
-	return scriptedRunner{responses: map[string]string{
-		"get crd": established(
+func nicoSite() *inspecttest.Cluster {
+	return &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs: established(
 			"nicoclusters.infrastructure.cluster.x-k8s.io",
 			"nicomachinetemplates.infrastructure.cluster.x-k8s.io",
 			"nicoidentities.infrastructure.cluster.x-k8s.io",
 		),
-		"get deployments": `{"items":[{"metadata":{"name":"controller-manager","namespace":"capnico-system",` +
+		inspecttest.ListDeployments: `{"items":[{"metadata":{"name":"controller-manager","namespace":"capnico-system",` +
 			`"labels":{"app.kubernetes.io/name":"cluster-api-provider-nico"},"generation":1},` +
 			`"spec":{"template":{"spec":{"containers":[{"args":[]}]}}},` +
 			`"status":{"observedGeneration":1,"readyReplicas":1,"replicas":1,` +
 			`"conditions":[{"type":"Available","status":"True"}]}}]}`,
-		"get secret": "secret/nico-credentials\n",
+		inspecttest.GetSecret: "secret/nico-credentials\n",
 	}}
 }
 
-func run(t *testing.T, siteFn SiteFn, runner scriptedRunner, args ...string) (string, error) {
+func run(t *testing.T, siteFn SiteFn, cluster *inspecttest.Cluster, args ...string) (string, error) {
 	t.Helper()
-	cmd := NewGetCmd(siteFn, runner, unusedLister(t))
+	cmd := NewGetCmd(siteFn, clientsOf(cluster), unusedLister(t))
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
@@ -131,9 +124,9 @@ func run(t *testing.T, siteFn SiteFn, runner scriptedRunner, args ...string) (st
 }
 
 // runSplit runs the command with newLister and keeps stdout and stderr apart.
-func runSplit(t *testing.T, runner scriptedRunner, newLister credentials.ListerFactory, args ...string) (stdout, stderr string, err error) {
+func runSplit(t *testing.T, cluster *inspecttest.Cluster, newLister credentials.ListerFactory, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
-	cmd := NewGetCmd(siteWithKubeconfig(t), runner, newLister)
+	cmd := NewGetCmd(siteWithKubeconfig(t), clientsOf(cluster), newLister)
 	var out, errOut bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
@@ -246,19 +239,19 @@ func TestGetProviders_SiteResolutionFailurePropagates(t *testing.T) {
 // TestGetProviders_ReportsDetailForDegraded checks that the state operators
 // have to act on also says what to look at.
 func TestGetProviders_ReportsDetailForDegraded(t *testing.T) {
-	runner := scriptedRunner{responses: map[string]string{
-		"get crd": `{"items":[` +
+	cluster := &inspecttest.Cluster{Responses: map[string]string{
+		inspecttest.ListCRDs: `{"items":[` +
 			`{"metadata":{"name":"nicoclusters.infrastructure.cluster.x-k8s.io"},` +
 			`"spec":{"versions":[{"served":true}]},` +
 			`"status":{"conditions":[{"type":"Established","status":"True"}]}},` +
 			`{"metadata":{"name":"nicomachinetemplates.infrastructure.cluster.x-k8s.io"},` +
 			`"spec":{"versions":[{"served":true}]},` +
 			`"status":{"conditions":[{"type":"Established","status":"True"}]}}]}`,
-		"get deployments": `{"items":[]}`,
-		"get secret":      "secret/nico-credentials\n",
+		inspecttest.ListDeployments: `{"items":[]}`,
+		inspecttest.GetSecret:       "secret/nico-credentials\n",
 	}}
 
-	out, err := run(t, siteWithKubeconfig(t), runner)
+	out, err := run(t, siteWithKubeconfig(t), cluster)
 	if err != nil {
 		t.Fatalf("get providers: %v", err)
 	}
