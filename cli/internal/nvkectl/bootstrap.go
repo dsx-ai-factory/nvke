@@ -24,6 +24,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/clientcmd"
 	oras "oras.land/oras-go/v2"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/controllerdeploy"
@@ -39,6 +41,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/config"
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath"
 	"github.com/dsx-ai-factory/nvke/cli/internal/envalias"
+	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
 	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
@@ -123,6 +126,10 @@ type bootstrapSiteOptions struct {
 	// client built from the cluster's kubeconfig; tests replace it.
 	untaintControlPlane func(ctx context.Context, kubeconfigPath string, logger *slog.Logger) ([]string, error)
 
+	// bootstrapKubeClient builds the client that reads Secrets from the bootstrap kind
+	// cluster. Nil builds it from the kubeconfig of that cluster; tests replace it.
+	bootstrapKubeClient func(kubeconfigPath string) (kubernetes.Interface, error)
+
 	// lookPath finds the host binaries the command requires. Nil uses exec.LookPath; tests replace it.
 	lookPath func(string) (string, error)
 
@@ -133,6 +140,21 @@ type bootstrapSiteOptions struct {
 
 	// openRepository opens the repository a bundle is downloaded from. Nil uses deploypath.Registries; tests replace it.
 	openRepository func(string) (oras.ReadOnlyTarget, error)
+}
+
+func (o *bootstrapSiteOptions) kubeClient(kubeconfigPath string) (kubernetes.Interface, error) {
+	if o.bootstrapKubeClient != nil {
+		return o.bootstrapKubeClient(kubeconfigPath)
+	}
+	cfg, err := clientcmd.BuildConfigFromFlags("", kubeconfigPath)
+	if err != nil {
+		return nil, fmt.Errorf("loading the kubeconfig of the bootstrap kind cluster %s: %w", kubeconfigPath, err)
+	}
+	kube, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("building a client of the bootstrap kind cluster: %w", err)
+	}
+	return kube, nil
 }
 
 const (
@@ -839,8 +861,11 @@ func saveEtcdEncryptionKey(
 
 	readCtx, cancel := context.WithTimeout(ctx, etcdKeyReadTimeout)
 	defer cancel()
-	data, err := controllerdeploy.New(opts.cweRunner, logger).
-		EtcdEncryptionKey(readCtx, bootstrapCluster.KubeconfigPath, clusterID)
+	kube, err := opts.kubeClient(bootstrapCluster.KubeconfigPath)
+	if err != nil {
+		return fail(err)
+	}
+	data, err := controllerdeploy.EtcdEncryptionKey(readCtx, kube, clusterID)
 	if err != nil {
 		return fail(err)
 	}
@@ -909,8 +934,11 @@ func writeTenantKubeconfig(
 ) (string, error) {
 	path := siteKubeconfigPath(clusterName, opts)
 
-	adminConf, err := controllerdeploy.New(opts.cweRunner, logger).
-		TenantKubeconfig(ctx, bootstrapCluster.KubeconfigPath, clusterName, opts.kubeconfigTimeout)
+	kube, err := opts.kubeClient(bootstrapCluster.KubeconfigPath)
+	if err != nil {
+		return "", err
+	}
+	adminConf, err := controllerdeploy.TenantKubeconfig(ctx, kube, clusterName, opts.kubeconfigTimeout)
 	if err != nil {
 		return "", fmt.Errorf("reading the kubeconfig of cluster %q: %w", clusterName, err)
 	}
@@ -1469,8 +1497,8 @@ func requireBundleTools(lookPath func(string) (string, error)) error {
 		lookPath = exec.LookPath
 	}
 	for _, tool := range []struct{ name, use string }{
-		{"cosign", "verify the bundle signatures"},
-		{"helmfile", "deploy the seed bundle"},
+		{extcmd.CosignProgram, "verify the bundle signatures"},
+		{extcmd.HelmfileProgram, "deploy the seed bundle"},
 	} {
 		if _, err := lookPath(tool.name); err != nil {
 			return fmt.Errorf("%s is required to %s but was not found on PATH: %w", tool.name, tool.use, err)
@@ -1520,7 +1548,7 @@ func ensureImageAvailable(
 	image string,
 	logger *slog.Logger,
 ) error {
-	if out, err := engine.Runner.Run(ctx, nil, bootstrapengine.RuntimeCLI, "image", "inspect", image); err != nil {
+	if err := engine.ContainerRuntime().InspectImage(ctx, image); err != nil {
 		// An absent binary is not a cache miss, and pulling cannot fix it.
 		// requireContainerRuntime catches this before any of it runs; this is
 		// defence in depth for a runtime that leaves PATH mid-bootstrap, and
@@ -1531,13 +1559,13 @@ func ensureImageAvailable(
 				bootstrapengine.RuntimeCLI, err)
 		}
 		if !hasRegistryHost(image) {
-			return missingLocalImageError(image, err, out)
+			return missingLocalImageError(image, err)
 		}
 		logger.Info("image not cached locally; pulling", "image", image, "runtime", bootstrapengine.RuntimeCLI)
-		if out, err := engine.Runner.Run(ctx, nil, bootstrapengine.RuntimeCLI, "pull", image); err != nil {
-			return fmt.Errorf("%s pull %s: %w\n%s\n"+
+		if err := engine.ContainerRuntime().Pull(ctx, image); err != nil {
+			return fmt.Errorf("%w\n"+
 				"if this is an authentication failure, log in to the image's registry "+
-				"(e.g. `%s login nvcr.io`) and re-run", bootstrapengine.RuntimeCLI, image, err, out, bootstrapengine.RuntimeCLI)
+				"(e.g. `%s login nvcr.io`) and re-run", err, bootstrapengine.RuntimeCLI)
 		}
 	}
 	return engine.LoadImage(ctx, cluster.Name, image)
@@ -1564,8 +1592,8 @@ func requireLocalImages(ctx context.Context, engine *bootstrapengine.Engine, ima
 		if hasRegistryHost(image) {
 			continue
 		}
-		if out, err := engine.Runner.Run(ctx, nil, bootstrapengine.RuntimeCLI, "image", "inspect", image); err != nil {
-			return missingLocalImageError(image, err, out)
+		if err := engine.ContainerRuntime().InspectImage(ctx, image); err != nil {
+			return missingLocalImageError(image, err)
 		}
 	}
 	return nil
@@ -1574,18 +1602,18 @@ func requireLocalImages(ctx context.Context, engine *bootstrapengine.Engine, ima
 // missingLocalImageError names the build command and the flags and variables
 // that replace a local build, and keeps the inspect failure. The profiles image
 // is not one `make -C cli images` builds, and only its own variable sets it.
-func missingLocalImageError(image string, err error, out string) error {
+func missingLocalImageError(image string, err error) error {
 	if image == os.Getenv(controllerdeploy.ProfilesImageEnv) {
-		return fmt.Errorf("the profiles image %s is not in the local image store (%w\n%s) and names no registry to pull it from; "+
+		return fmt.Errorf("the profiles image %s is not in the local image store (%w) and names no registry to pull it from; "+
 			"build it and tag it with something other than latest, or name an image the runtime can pull in %s "+
 			"(for Docker Hub, write docker.io/<org>/<name>)",
-			image, err, strings.TrimSpace(out), controllerdeploy.ProfilesImageEnv)
+			image, err, controllerdeploy.ProfilesImageEnv)
 	}
-	return fmt.Errorf("image %s is not in the local image store (%w\n%s) and names no registry to pull it from; "+
+	return fmt.Errorf("image %s is not in the local image store (%w) and names no registry to pull it from; "+
 		"build it with `make -C cli images`, or name an image the runtime can pull with "+
 		"--nvke-controller-image / --provisioned-provider-image or NVKECTL_NVKE_CONTROLLER_IMAGE / NVKECTL_CAPI_PROVISIONED_IMAGE "+
 		"(for Docker Hub, write docker.io/<org>/<name>)",
-		image, err, strings.TrimSpace(out))
+		image, err)
 }
 
 // dumpSiteSpec prints the loaded, defaulted site spec as YAML so the operator

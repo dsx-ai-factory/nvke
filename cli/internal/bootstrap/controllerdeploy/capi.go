@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/manifest"
+	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
 )
 
 // capiVersion is injected by cli/Makefile from CAPI_VERSION in
@@ -169,10 +170,8 @@ func (e *Engine) installCAPNICo(ctx context.Context, kubeconfigPath string, cfg 
 			return err
 		}
 	}
-	if out, err := e.Runner.Run(ctx, "kubectl", "--kubeconfig", kubeconfigPath,
-		"-n", capnicoNamespace, "rollout", "status", "deployment/"+capnicoDeployment,
-		"--timeout", timeout.String()); err != nil {
-		return fmt.Errorf("controllerdeploy: waiting for CAPNICo: %w\n%s", err, out)
+	if err := e.kubectl(kubeconfigPath).In(capnicoNamespace).RolloutStatus(ctx, capnicoDeployment, timeout); err != nil {
+		return fmt.Errorf("controllerdeploy: waiting for CAPNICo: %w", err)
 	}
 	return nil
 }
@@ -192,18 +191,17 @@ func (e *Engine) installCAPNICo(ctx context.Context, kubeconfigPath string, cfg 
 // safe -- so the rejection is waited out rather than returned.
 func (e *Engine) applyCAPNICoFile(ctx context.Context, kubeconfigPath, file string) error {
 	for attempt := 1; ; attempt++ {
-		out, err := e.Runner.Run(ctx, "kubectl", "--kubeconfig", kubeconfigPath,
-			"apply", "--server-side", "--force-conflicts", "-f", file)
+		err := e.kubectl(kubeconfigPath).ApplyServerSide(ctx, file)
 		if err == nil {
 			return nil
 		}
-		if attempt == capnicoApplyAttempts || !certManagerAdmissionError.MatchString(out) {
-			return fmt.Errorf("controllerdeploy: applying CAPNICo: %w\n%s", err, out)
+		if attempt == capnicoApplyAttempts || !certManagerAdmissionError.MatchString(extcmd.OutputOf(err)) {
+			return fmt.Errorf("controllerdeploy: applying CAPNICo: %w", err)
 		}
 		e.log.Warn("CAPNICo apply rejected by the cert-manager webhook, retrying", "attempt", attempt, "err", err)
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("controllerdeploy: applying CAPNICo: %w\n%s", ctx.Err(), out)
+			return fmt.Errorf("controllerdeploy: applying CAPNICo: %w\n%s", ctx.Err(), extcmd.OutputOf(err))
 		case <-time.After(capnicoApplyRetryInterval):
 		}
 	}
@@ -229,17 +227,16 @@ func (e *Engine) waitForCertManager(ctx context.Context, kubeconfigPath string, 
 	// installCAPICore skips clusterctl init, and with it cert-manager, on a kept
 	// cluster that already runs CAPI, so cert-manager may be missing or not ready.
 	// Certificate and Issuer are the cert-manager kinds the manifest creates.
-	if out, err := e.Runner.Run(ctx, "kubectl", "--kubeconfig", kubeconfigPath,
-		"wait", "--for=condition=Established", "--timeout", timeout.String(),
+	kubectl := e.kubectl(kubeconfigPath)
+	if err := kubectl.WaitForCondition(ctx, "Established", timeout,
 		"crd/certificates.cert-manager.io", "crd/issuers.cert-manager.io"); err != nil {
-		return fmt.Errorf("controllerdeploy: CAPNICo needs cert-manager, and its CRDs are not established: %w\n%s", err, out)
+		return fmt.Errorf("controllerdeploy: CAPNICo needs cert-manager, and its CRDs are not established: %w", err)
 	}
 	// All three must run to issue the webhook certificate and inject its CA bundle.
-	if out, err := e.Runner.Run(ctx, "kubectl", "--kubeconfig", kubeconfigPath,
-		"-n", certManagerNamespace, "wait", "--for=condition=Available", "--timeout", timeout.String(),
+	if err := kubectl.In(certManagerNamespace).WaitForCondition(ctx, "Available", timeout,
 		"deployment/cert-manager", "deployment/cert-manager-cainjector", "deployment/cert-manager-webhook"); err != nil {
-		return fmt.Errorf("controllerdeploy: CAPNICo needs cert-manager, and it is not available in %s: %w\n%s",
-			certManagerNamespace, err, out)
+		return fmt.Errorf("controllerdeploy: CAPNICo needs cert-manager, and it is not available in %s: %w",
+			certManagerNamespace, err)
 	}
 	return nil
 }
@@ -329,23 +326,17 @@ func capnicoSecretsManifest(a CAPNICoAccess) ([]byte, error) {
 // init, so the probe is what makes a re-run of `bootstrap site` against a kept
 // cluster work.
 func (e *Engine) installCAPICore(ctx context.Context, kubeconfigPath string) error {
-	if _, err := e.Runner.Run(ctx, "kubectl", "--kubeconfig", kubeconfigPath,
-		"-n", capiCoreNamespace, "get", "deployment", capiCoreDeployment); err == nil {
+	if err := e.kubectl(kubeconfigPath).In(capiCoreNamespace).GetDeployment(ctx, capiCoreDeployment); err == nil {
 		e.log.Info("cluster api core already installed", "namespace", capiCoreNamespace)
 		return nil
 	}
 
 	e.log.Info("installing cluster api core and the kubeadm providers", "version", capiVersion)
-	if out, err := e.Runner.Run(ctx, "clusterctl", "init",
-		"--kubeconfig", kubeconfigPath,
-		"--core", "cluster-api:"+capiVersion,
-		"--bootstrap", "kubeadm:"+capiVersion,
-		"--control-plane", "kubeadm:"+capiVersion,
-		"--wait-providers",
-	); err != nil {
-		return fmt.Errorf("controllerdeploy: clusterctl init: %w\n%s\n"+
+	clusterctl := extcmd.Clusterctl{Run: e.Runner.Run}
+	if err := clusterctl.Init(ctx, kubeconfigPath, capiVersion); err != nil {
+		return fmt.Errorf("controllerdeploy: clusterctl init: %w\n"+
 			"clusterctl %s must be on PATH and the host must be able to reach "+
-			"github.com and the cert-manager charts", err, out, capiVersion)
+			"github.com and the cert-manager charts", err, capiVersion)
 	}
 	return nil
 }
@@ -389,15 +380,13 @@ func (e *Engine) installProvisionedProvider(
 
 	e.log.Info("installing the provisioned infrastructure provider",
 		"namespace", provisionedNamespace, "image", cfg.ProvisionedProviderImage)
-	if out, err := e.Runner.Run(ctx, "kubectl", "--kubeconfig", kubeconfigPath,
-		"apply", "--server-side", "--force-conflicts", "-f", manifest); err != nil {
-		return fmt.Errorf("controllerdeploy: applying the provisioned provider: %w\n%s", err, out)
+	kubectl := e.kubectl(kubeconfigPath)
+	if err := kubectl.ApplyServerSide(ctx, manifest); err != nil {
+		return fmt.Errorf("controllerdeploy: applying the provisioned provider: %w", err)
 	}
 
-	if out, err := e.Runner.Run(ctx, "kubectl", "--kubeconfig", kubeconfigPath,
-		"-n", provisionedNamespace, "rollout", "status", "deployment/"+provisionedDeployment,
-		"--timeout", timeout.String()); err != nil {
-		return fmt.Errorf("controllerdeploy: waiting for the provisioned provider: %w\n%s", err, out)
+	if err := kubectl.In(provisionedNamespace).RolloutStatus(ctx, provisionedDeployment, timeout); err != nil {
+		return fmt.Errorf("controllerdeploy: waiting for the provisioned provider: %w", err)
 	}
 	return nil
 }

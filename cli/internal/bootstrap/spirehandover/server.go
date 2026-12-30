@@ -24,6 +24,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
 )
 
 // Names the hardened SPIRE chart gives the server's objects.
@@ -444,8 +446,8 @@ func (h *handover) restartSiteAgents(ctx context.Context, seedAuthorities [][]by
 // serverCLI runs the spire-server CLI in the site server pod.
 func (h *handover) serverCLI(ctx context.Context, args ...string) (string, error) {
 	// The CLI's subcommand comes first, then its flags.
-	full := append([]string{"exec", serverPod, "-c", serverName, "--", "/opt/spire/bin/spire-server"}, args[:2]...)
+	full := append([]string{"/opt/spire/bin/spire-server"}, args[:2]...)
 	full = append(full, "-socketPath", serverSocket)
 	full = append(full, args[2:]...)
-	return h.kubectl(ctx, h.site, full...)
+	return h.site.kubectl.Exec(ctx, extcmd.Pod{Name: serverPod, Container: serverName}, full...)
 }

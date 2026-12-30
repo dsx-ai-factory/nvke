@@ -21,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/spirehandover"
+	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
 	api "github.com/dsx-ai-factory/nvke/controller/api"
 )
 
@@ -166,7 +167,7 @@ func (p *pivot) seedBusy(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	out, err := p.kubectl(ctx, p.seed, "-n", temporalNamespace, "exec", "deploy/temporal-admintools", "--",
+	out, err := p.seed.kubectl.In(temporalNamespace).Exec(ctx, extcmd.Pod{Name: "deploy/temporal-admintools"},
 		"temporal", "workflow", "count", "-n", temporalNSName, "--query", `ExecutionStatus="Running"`)
 	if err != nil {
 		return "", err
@@ -239,9 +240,9 @@ func (p *pivot) moveCAPI(ctx context.Context) error {
 			}
 		}
 	}
-	move := []string{"move", "--kubeconfig", p.seed.kubeconfig, "--to-kubeconfig", p.site.kubeconfig, "--namespace", managementNamespace}
-	if out, err := p.runner.Run(ctx, "clusterctl", move...); err != nil {
-		return fmt.Errorf("clusterctl move: %w\n%s", err, out)
+	clusterctl := extcmd.Clusterctl{Run: p.runner.Run}
+	if err := clusterctl.Move(ctx, p.seed.kubeconfig, p.site.kubeconfig, managementNamespace); err != nil {
+		return err
 	}
 	p.log.Info("moved the Cluster API objects to the site", "cluster", p.cfg.ClusterName)
 	return nil
@@ -326,19 +327,19 @@ func (p *pivot) moveDatabase(ctx context.Context) error {
 	defer func() { _ = os.RemoveAll(tmp) }()
 	local := filepath.Join(tmp, "db.dump")
 
-	if _, err := p.kubectl(ctx, p.seed, "-n", postgresNamespace, "exec", seedPod, "--",
-		"pg_dump", "-U", "postgres", "-Fc", "-f", dumpPath, databaseName); err != nil {
+	seedPostgres, sitePostgres := p.seed.kubectl.In(postgresNamespace), p.site.kubectl.In(postgresNamespace)
+	if _, err := seedPostgres.Exec(ctx, seedPod, "pg_dump", "-U", "postgres", "-Fc", "-f", dumpPath, databaseName); err != nil {
 		return err
 	}
 	defer p.removeDump(ctx, p.seed, seedPod)
-	if _, err := p.kubectl(ctx, p.seed, "-n", postgresNamespace, "cp", seedPod+":"+dumpPath, local); err != nil {
+	if err := seedPostgres.CopyFromPod(ctx, seedPod, dumpPath, local); err != nil {
 		return err
 	}
-	if _, err := p.kubectl(ctx, p.site, "-n", postgresNamespace, "cp", local, sitePod+":"+dumpPath); err != nil {
+	if err := sitePostgres.CopyToPod(ctx, sitePod, local, dumpPath); err != nil {
 		return err
 	}
 	defer p.removeDump(ctx, p.site, sitePod)
-	if _, err := p.kubectl(ctx, p.site, "-n", postgresNamespace, "exec", sitePod, "--",
+	if _, err := sitePostgres.Exec(ctx, sitePod,
 		"pg_restore", "-U", "postgres", "--clean", "--if-exists", "--no-owner", "--single-transaction",
 		"-d", databaseName, dumpPath); err != nil {
 		return err
@@ -365,26 +366,26 @@ func (p *pivot) psql(ctx context.Context, c *cluster, query string) (string, err
 	if err != nil {
 		return "", err
 	}
-	out, err := p.kubectl(ctx, c, "-n", postgresNamespace, "exec", pod, "--",
+	out, err := c.kubectl.In(postgresNamespace).Exec(ctx, pod,
 		"psql", "-U", "postgres", "-d", databaseName, "-v", "ON_ERROR_STOP=1", "-tAc", query)
 	return strings.TrimSpace(out), err
 }
 
-func (p *pivot) postgresPod(ctx context.Context, c *cluster) (string, error) {
+func (p *pivot) postgresPod(ctx context.Context, c *cluster) (extcmd.Pod, error) {
 	pods, err := c.kube.CoreV1().Pods(postgresNamespace).List(ctx, metav1.ListOptions{LabelSelector: postgresSelector})
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", c.name, err)
+		return extcmd.Pod{}, fmt.Errorf("%s: %w", c.name, err)
 	}
 	for _, pod := range pods.Items {
 		if pod.Status.Phase == corev1.PodRunning {
-			return pod.Name, nil
+			return extcmd.Pod{Name: pod.Name}, nil
 		}
 	}
-	return "", fmt.Errorf("%s: no running Postgres pod in %s", c.name, postgresNamespace)
+	return extcmd.Pod{}, fmt.Errorf("%s: no running Postgres pod in %s", c.name, postgresNamespace)
 }
 
-func (p *pivot) removeDump(ctx context.Context, c *cluster, pod string) {
-	if _, err := p.kubectl(context.WithoutCancel(ctx), c, "-n", postgresNamespace, "exec", pod, "--", "rm", "-f", dumpPath); err != nil {
+func (p *pivot) removeDump(ctx context.Context, c *cluster, pod extcmd.Pod) {
+	if _, err := c.kubectl.In(postgresNamespace).Exec(context.WithoutCancel(ctx), pod, "rm", "-f", dumpPath); err != nil {
 		p.log.Warn("removing the database dump", "cluster", c.name, "err", err)
 	}
 }
@@ -458,9 +459,7 @@ func (p *pivot) activateSite(ctx context.Context) error {
 	if err := scaleController(ctx, p.site, siteControllerReplicas); err != nil {
 		return err
 	}
-	_, err := p.kubectl(ctx, p.site, "-n", controllerNamespace, "rollout", "status", "deployment/"+controllerName,
-		"--timeout="+defaultQuiesceTimeout.String())
-	return err
+	return p.site.kubectl.In(controllerNamespace).RolloutStatus(ctx, controllerName, defaultQuiesceTimeout)
 }
 
 // verify waits until the site controller reaches every node's agent and sees
@@ -475,7 +474,7 @@ func (p *pivot) verify(ctx context.Context) error {
 		controllerNamespace, controllerName, p.cfg.ClusterID)
 	var pending []string
 	err := p.poll(ctx, "the site controller to reach every node", defaultVerifyTimeout, func(ctx context.Context) (bool, error) {
-		out, err := p.kubectl(ctx, p.site, "get", "--raw", path)
+		out, err := p.site.kubectl.GetRaw(ctx, path)
 		if err != nil {
 			pending = []string{err.Error()}
 			return false, nil

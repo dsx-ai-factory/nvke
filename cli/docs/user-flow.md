@@ -233,8 +233,7 @@ nvkectl get providers
 can tell an uninstalled provider from a misconfigured one before creating a
 cluster on it. `CONFIGURED` means the provider's CRDs are established, its
 controller is running, and its credentials are in place; it does not prove the
-credentials work. Needs `kubectl` on `PATH` and the site kubeconfig from
-step 6.
+credentials work. Needs the site kubeconfig from step 6.
 
 `CREDENTIALS` answers whether they work: it is the provider's own last
 credential check, read from the `NicoIdentity` that names its credentials

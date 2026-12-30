@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os/exec"
 	"time"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -23,6 +22,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
 	api "github.com/dsx-ai-factory/nvke/controller/api"
 )
 
@@ -63,8 +63,7 @@ type CommandRunner interface {
 type execRunner struct{}
 
 func (execRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
-	return string(out), err
+	return extcmd.RunOnHost(ctx, name, args...)
 }
 
 // Config is the input to Run.
@@ -98,6 +97,8 @@ type cluster struct {
 	kubeconfig string
 	kube       kubernetes.Interface
 	dyn        dynamic.Interface
+	// kubectl runs in the SPIRE namespace.
+	kubectl extcmd.Kubectl
 }
 
 type handover struct {
@@ -167,6 +168,9 @@ func newHandover(cfg Config, seed, site *cluster) *handover {
 	if h.runner == nil {
 		h.runner = execRunner{}
 	}
+	for _, c := range []*cluster{seed, site} {
+		c.kubectl = extcmd.Kubectl{Run: h.runner.Run, Kubeconfig: c.kubeconfig, Namespace: cfg.Namespace}
+	}
 	if h.log == nil {
 		h.log = slog.Default()
 	}
@@ -220,13 +224,4 @@ func (h *handover) run(ctx context.Context) error {
 	}
 	h.log.Info("SPIRE handover complete")
 	return nil
-}
-
-// kubectl runs kubectl against c in the SPIRE namespace.
-func (h *handover) kubectl(ctx context.Context, c *cluster, args ...string) (string, error) {
-	out, err := h.runner.Run(ctx, "kubectl", append([]string{"--kubeconfig", c.kubeconfig, "-n", h.cfg.Namespace}, args...)...)
-	if err != nil {
-		return out, fmt.Errorf("%s: kubectl %v: %w\n%s", c.name, args, err, out)
-	}
-	return out, nil
 }

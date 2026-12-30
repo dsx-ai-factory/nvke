@@ -16,6 +16,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
+
+	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
 )
 
 const (
@@ -31,6 +33,8 @@ const (
 	datastoreFile = "datastore.sqlite3"
 	keysFile      = "keys.json"
 )
+
+var helper = extcmd.Pod{Name: helperPod, Container: helperContainer}
 
 // sqliteSidecars are the SQLite journal files that belong to datastoreFile.
 var sqliteSidecars = []string{datastoreFile + "-wal", datastoreFile + "-shm"}
@@ -92,10 +96,10 @@ func (h *handover) moveState(ctx context.Context) error {
 	for _, f := range files {
 		remote := filepath.Join(helperDataDir, f)
 		local := filepath.Join(tmp, f)
-		if _, err := h.kubectl(ctx, h.seed, "cp", "-c", helperContainer, helperPod+":"+remote, local); err != nil {
+		if err := h.seed.kubectl.CopyFromPod(ctx, helper, remote, local); err != nil {
 			return err
 		}
-		if _, err := h.kubectl(ctx, h.site, "cp", "-c", helperContainer, local, helperPod+":"+remote); err != nil {
+		if err := h.site.kubectl.CopyToPod(ctx, helper, local, remote); err != nil {
 			return err
 		}
 		paths = append(paths, remote)
@@ -136,7 +140,7 @@ func (h *handover) checksums(ctx context.Context, c *cluster, paths []string) (m
 }
 
 func (h *handover) helperExec(ctx context.Context, c *cluster, cmd ...string) (string, error) {
-	return h.kubectl(ctx, c, append([]string{"exec", helperPod, "-c", helperContainer, "--"}, cmd...)...)
+	return c.kubectl.Exec(ctx, helper, cmd...)
 }
 
 func (h *handover) scale(ctx context.Context, c *cluster, replicas int) error {

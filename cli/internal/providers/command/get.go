@@ -30,9 +30,10 @@ import (
 // with no site configured at all.
 type SiteFn func() (config.SiteConfig, error)
 
-// NewGetCmd returns the "nvkectl get providers" subcommand. newLister builds
-// the client that reads providers' Identities from the site's cluster.
-func NewGetCmd(siteFn SiteFn, runner inspect.Runner, newLister credentials.ListerFactory) *cobra.Command {
+// NewGetCmd returns the "nvkectl get providers" subcommand. newClients builds
+// the clients that read the site's cluster. newLister builds the client that
+// reads providers' Identities from it.
+func NewGetCmd(siteFn SiteFn, newClients inspect.ClientsFactory, newLister credentials.ListerFactory) *cobra.Command {
 	var outputFormat string
 
 	cmd := &cobra.Command{
@@ -41,8 +42,7 @@ func NewGetCmd(siteFn SiteFn, runner inspect.Runner, newLister credentials.Liste
 		Short:   "List infrastructure providers installed on the management cluster",
 		Long: "List infrastructure providers installed on the management cluster.\n\n" +
 			"This reads the site's Kubernetes cluster directly rather than the controller API, so it " +
-			"needs the kubeconfig registered with 'nvkectl config set-site --kubeconfig' and " +
-			"kubectl on PATH.\n\n" +
+			"needs the kubeconfig registered with 'nvkectl config set-site --kubeconfig'.\n\n" +
 			"CONFIGURED means the provider's CRDs are established, its manager is available, and " +
 			"its credentials Secret exists. It does not mean those credentials work.\n\n" +
 			"CREDENTIALS is the provider's own credential check, read from the NicoIdentity that " +
@@ -73,7 +73,7 @@ func NewGetCmd(siteFn SiteFn, runner inspect.Runner, newLister credentials.Liste
 			if err != nil {
 				return err
 			}
-			statuses, err := inspect.Inspect(cmd.Context(), runner, newLister, site.Kubeconfig)
+			statuses, err := inspect.Inspect(cmd.Context(), newClients, newLister, site.Kubeconfig)
 			if err != nil {
 				return err
 			}

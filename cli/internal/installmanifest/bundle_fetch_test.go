@@ -383,7 +383,7 @@ func TestCancelledSignatureCheckDoesNotWaitForBlockedDiagnostics(t *testing.T) {
 	select {
 	case err := <-done:
 		require.ErrorIs(t, err, context.Canceled)
-		require.ErrorContains(t, err, "copy of Cosign output did not finish")
+		require.ErrorContains(t, err, "copy of cosign output did not finish")
 		requireEmptyTempDir(t, fetcher.TempDir)
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "the check did not return while the diagnostics writer was blocked")

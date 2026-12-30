@@ -20,29 +20,60 @@ package inspect
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+
+	"github.com/dsx-ai-factory/nvke/cli/internal/mgmtcluster"
 	"github.com/dsx-ai-factory/nvke/cli/internal/providers"
 	"github.com/dsx-ai-factory/nvke/cli/internal/providers/credentials"
 )
 
-// defaultTimeout bounds the whole inspection. Without it an unreachable API
-// server leaves kubectl waiting on a connection that will not open, and the
-// command never returns.
+// defaultTimeout bounds the whole inspection, so an unreachable API server
+// does not leave the command waiting.
 const defaultTimeout = 30 * time.Second
 
-// Runner executes a command and returns its combined output. It is the seam
-// that lets tests assert on the kubectl invocations rather than run them.
-//
-// The signature matches controllerdeploy.CommandRunner, so controllerdeploy.ExecCommandRunner
-// satisfies it without this package importing controllerdeploy.
-type Runner interface {
-	Run(ctx context.Context, name string, args ...string) (output string, err error)
+var crdResource = schema.GroupVersionResource{Group: "apiextensions.k8s.io", Version: "v1", Resource: "customresourcedefinitions"}
+
+// Clients holds the Kubernetes clients that Inspect reads the cluster with.
+// Dynamic lists the CRDs, so this package needs no apiextensions client.
+type Clients struct {
+	Kube    kubernetes.Interface
+	Dynamic dynamic.Interface
+}
+
+// ClientsFactory builds the Clients of the management cluster that a
+// kubeconfig points at.
+type ClientsFactory func(kubeconfigPath string) (Clients, error)
+
+// NewClients builds Clients from a management cluster kubeconfig path. It does
+// not fall back to KUBECONFIG or ~/.kube/config. Its signature matches
+// ClientsFactory.
+func NewClients(kubeconfigPath string) (Clients, error) {
+	cfg, err := mgmtcluster.RESTConfig(kubeconfigPath)
+	if err != nil {
+		return Clients{}, err
+	}
+	kube, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return Clients{}, fmt.Errorf("building management cluster client: %w", err)
+	}
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return Clients{}, fmt.Errorf("building management cluster client: %w", err)
+	}
+	return Clients{Kube: kube, Dynamic: dyn}, nil
 }
 
 // State is how far a provider has got towards being usable.
@@ -98,13 +129,13 @@ type Status struct {
 // kubeconfig points at.
 //
 // It returns an error only when nothing could be established at all: an
-// unreadable kubeconfig, a missing kubectl, or an unreachable cluster. A
+// unreadable kubeconfig or an unreachable cluster. A
 // provider that is absent, unconfigured or unreadable is reported in its
 // Status, so one bad provider does not hide the others.
 //
 // newLister builds the client that lists Identities. Inspect calls it at most
 // once, and only when an installed provider's Identity CRD is established.
-func Inspect(ctx context.Context, r Runner, newLister credentials.ListerFactory, kubeconfig string) ([]Status, error) {
+func Inspect(ctx context.Context, newClients ClientsFactory, newLister credentials.ListerFactory, kubeconfig string) ([]Status, error) {
 	if kubeconfig == "" {
 		return nil, fmt.Errorf("no kubeconfig configured for this site: run 'nvkectl config set-site --kubeconfig <path>'")
 	}
@@ -115,11 +146,15 @@ func Inspect(ctx context.Context, r Runner, newLister credentials.ListerFactory,
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	crds, err := establishedCRDs(ctx, r, kubeconfig)
+	clients, err := newClients(kubeconfig)
 	if err != nil {
 		return nil, err
 	}
-	deployments, err := managerDeployments(ctx, r, kubeconfig)
+	crds, err := establishedCRDs(ctx, clients.Dynamic)
+	if err != nil {
+		return nil, err
+	}
+	deployments, err := managerDeployments(ctx, clients.Kube)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +165,7 @@ func Inspect(ctx context.Context, r Runner, newLister credentials.ListerFactory,
 	all := providers.Supported()
 	out := make([]Status, 0, len(all))
 	for _, d := range all {
-		s := inspectOne(ctx, r, kubeconfig, d, crds, deployments)
+		s := inspectOne(ctx, clients.Kube, d, crds, deployments)
 		if d.Identity != nil && s.State != StateNotInstalled {
 			s.Credentials = assessCredentials(ctx, lister, d, s, crds, deployments, now)
 		}
@@ -179,8 +214,7 @@ func assessCredentials(
 
 func inspectOne(
 	ctx context.Context,
-	r Runner,
-	kubeconfig string,
+	kube kubernetes.Interface,
 	d providers.Provider,
 	crds map[string]bool,
 	deployments []deployment,
@@ -214,7 +248,7 @@ func inspectOne(
 		return s
 	}
 
-	present, err := secretPresent(ctx, r, kubeconfig, ns, name)
+	present, err := secretPresent(ctx, kube, ns, name)
 	if err != nil {
 		s.State = StateUnknown
 		s.Detail = fmt.Sprintf("reading secret %s/%s: %s", ns, name, err)
@@ -336,10 +370,10 @@ func findManager(d providers.Provider, deployments []deployment) (deployment, bo
 // establishedCRDs returns the names of CRDs that are established and serving at
 // least one version. A CRD that exists but is terminating, or has no served
 // version, is not usable and is left out.
-func establishedCRDs(ctx context.Context, r Runner, kubeconfig string) (map[string]bool, error) {
-	out, err := r.Run(ctx, "kubectl", "--kubeconfig", kubeconfig, "get", "crd", "-o", "json")
+func establishedCRDs(ctx context.Context, client dynamic.Interface) (map[string]bool, error) {
+	crds, err := client.Resource(crdResource).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return nil, clusterError("listing CRDs", out, err)
+		return nil, clusterError("listing CRDs", err)
 	}
 
 	var list struct {
@@ -360,7 +394,7 @@ func establishedCRDs(ctx context.Context, r Runner, kubeconfig string) (map[stri
 			} `json:"status"`
 		} `json:"items"`
 	}
-	if err := json.Unmarshal([]byte(out), &list); err != nil {
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(crds.UnstructuredContent(), &list); err != nil {
 		return nil, fmt.Errorf("parsing CRD list: %w", err)
 	}
 
@@ -389,46 +423,13 @@ func establishedCRDs(ctx context.Context, r Runner, kubeconfig string) (map[stri
 // managerDeployments lists every Deployment in the cluster that carries an
 // app.kubernetes.io/name label, which is the set the providers' managers are
 // drawn from.
-func managerDeployments(ctx context.Context, r Runner, kubeconfig string) ([]deployment, error) {
-	out, err := r.Run(ctx, "kubectl", "--kubeconfig", kubeconfig,
-		"get", "deployments", "--all-namespaces", "-l", "app.kubernetes.io/name", "-o", "json")
+func managerDeployments(ctx context.Context, kube kubernetes.Interface) ([]deployment, error) {
+	list, err := kube.AppsV1().Deployments(metav1.NamespaceAll).List(ctx, metav1.ListOptions{LabelSelector: "app.kubernetes.io/name"})
 	if err != nil {
-		return nil, clusterError("listing manager deployments", out, err)
+		return nil, clusterError("listing manager deployments", err)
 	}
 
-	var list struct {
-		Items []struct {
-			Metadata struct {
-				Name       string            `json:"name"`
-				Namespace  string            `json:"namespace"`
-				Labels     map[string]string `json:"labels"`
-				Generation int64             `json:"generation"`
-			} `json:"metadata"`
-			Spec struct {
-				Template struct {
-					Spec struct {
-						Containers []struct {
-							Args []string `json:"args"`
-						} `json:"containers"`
-					} `json:"spec"`
-				} `json:"template"`
-			} `json:"spec"`
-			Status struct {
-				ObservedGeneration int64 `json:"observedGeneration"`
-				ReadyReplicas      int   `json:"readyReplicas"`
-				Replicas           int   `json:"replicas"`
-				Conditions         []struct {
-					Type   string `json:"type"`
-					Status string `json:"status"`
-				} `json:"conditions"`
-			} `json:"status"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal([]byte(out), &list); err != nil {
-		return nil, fmt.Errorf("parsing deployment list: %w", err)
-	}
-
-	out2 := make([]deployment, 0, len(list.Items))
+	out := make([]deployment, 0, len(list.Items))
 	for _, item := range list.Items {
 		var args []string
 		for _, c := range item.Spec.Template.Spec.Containers {
@@ -438,65 +439,45 @@ func managerDeployments(ctx context.Context, r Runner, kubeconfig string) ([]dep
 		// Availability is asserted about the spec the controller has actually
 		// observed. A Deployment mid-rollout can report ready replicas from the
 		// previous generation while the new one is crash-looping.
-		available := item.Status.ObservedGeneration >= item.Metadata.Generation
+		available := item.Status.ObservedGeneration >= item.Generation
 		if available {
 			available = false
 			for _, c := range item.Status.Conditions {
-				if c.Type == "Available" && c.Status == "True" {
+				if c.Type == appsv1.DeploymentAvailable && c.Status == corev1.ConditionTrue {
 					available = true
 					break
 				}
 			}
 		}
 
-		out2 = append(out2, deployment{
-			name:      item.Metadata.Name,
-			namespace: item.Metadata.Namespace,
-			appName:   item.Metadata.Labels["app.kubernetes.io/name"],
+		out = append(out, deployment{
+			name:      item.Name,
+			namespace: item.Namespace,
+			appName:   item.Labels["app.kubernetes.io/name"],
 			args:      args,
 			available: available,
-			ready:     item.Status.ReadyReplicas,
-			desired:   item.Status.Replicas,
+			ready:     int(item.Status.ReadyReplicas),
+			desired:   int(item.Status.Replicas),
 		})
 	}
-	return out2, nil
+	return out, nil
 }
 
-// secretPresent reports whether the named Secret exists. --ignore-not-found
-// makes absence an empty success, so any error is a real failure to look.
-func secretPresent(ctx context.Context, r Runner, kubeconfig, namespace, name string) (bool, error) {
-	out, err := r.Run(ctx, "kubectl", "--kubeconfig", kubeconfig,
-		"-n", namespace, "get", "secret", name, "--ignore-not-found", "-o", "name")
-	if err != nil {
-		return false, firstLine(out)
+// secretPresent reports whether the named Secret exists. An error is a failure to look.
+func secretPresent(ctx context.Context, kube kubernetes.Interface, namespace, name string) (bool, error) {
+	_, err := kube.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
 	}
-	return strings.TrimSpace(out) != "", nil
+	return err == nil, err
 }
 
-// clusterError turns a failed kubectl call into something that names the
-// restriction rather than the symptom. A kubeconfig scoped to one namespace
-// cannot list cluster-scoped resources, and that reads nothing like an outage.
-func clusterError(what, out string, err error) error {
-	lower := strings.ToLower(out)
-	switch {
-	case strings.Contains(lower, "forbidden"):
+// clusterError names the restriction when the kubeconfig may not list a cluster-wide
+// resource. A kubeconfig scoped to one namespace reads nothing like an outage.
+func clusterError(what string, err error) error {
+	if apierrors.IsForbidden(err) {
 		return fmt.Errorf("%s: the site kubeconfig may not list CRDs and Deployments cluster-wide, "+
-			"which this command needs: %w\n%s", what, err, strings.TrimSpace(out))
-	case strings.Contains(lower, "executable file not found"):
-		return fmt.Errorf("%s: kubectl was not found on PATH; nvkectl needs it to read the management cluster: %w", what, err)
-	default:
-		return fmt.Errorf("%s: %w\n%s", what, err, strings.TrimSpace(out))
+			"which this command needs: %w", what, err)
 	}
-}
-
-// firstLine reduces kubectl's output to something fit for a table cell.
-func firstLine(out string) error {
-	trimmed := strings.TrimSpace(out)
-	if i := strings.IndexByte(trimmed, '\n'); i >= 0 {
-		trimmed = trimmed[:i]
-	}
-	if trimmed == "" {
-		trimmed = "kubectl failed"
-	}
-	return fmt.Errorf("%s", trimmed)
+	return fmt.Errorf("%s: %w", what, err)
 }

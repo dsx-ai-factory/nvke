@@ -44,6 +44,7 @@ const valsReference = "ref+"
 
 // Unpack extracts a gzip-compressed Helmfile bundle archive into the new private directory dir and returns the name of each release.
 // It accepts only the bundle layout and a helmfile.yaml without templates or vals references.
+// Every release must name its namespace.
 // Every chart must match charts.sha256. Every chart and every values file must be used by a release.
 // dir must not exist. Unpack removes it when the bundle is rejected.
 func Unpack(ctx context.Context, archive []byte, dir string) (releases []string, err error) {
@@ -177,7 +178,7 @@ type helmfileConfig struct {
 }
 
 // readHelmfileConfig decodes the bundle's helmfile.yaml. It rejects templates, unknown fields,
-// values that are not literal and values files that no release uses.
+// a release without a namespace, values that are not literal and values files that no release uses.
 func readHelmfileConfig(ctx context.Context, dir string) (helmfileConfig, error) {
 	var config helmfileConfig
 	raw, err := os.ReadFile(filepath.Join(dir, Entrypoint))
@@ -205,6 +206,10 @@ func readHelmfileConfig(ctx context.Context, dir string) (helmfileConfig, error)
 		}
 		if dynamicScalar(release.Name) || dynamicScalar(release.Namespace) || slices.ContainsFunc(release.Needs, dynamicScalar) {
 			return config, fmt.Errorf("release %q: name, namespace and needs must be literal", release.Name)
+		}
+		// Helmfile passes the namespace of a release to Helm. Without one, Helm takes it from its environment.
+		if release.Namespace == "" {
+			return config, fmt.Errorf("release %q: expected a namespace", release.Name)
 		}
 		if err := verifyReleaseValues(dir, release.Values, valuesFiles); err != nil {
 			return config, fmt.Errorf("release %q: %w", release.Name, err)

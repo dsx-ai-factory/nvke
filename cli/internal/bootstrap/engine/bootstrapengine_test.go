@@ -240,6 +240,7 @@ func TestExists(t *testing.T) {
 		{name: "cluster present", output: "other-cluster\ntest-cluster\n", want: true},
 		{name: "cluster absent", output: "other-cluster\n", want: false},
 		{name: "no clusters at all", output: "No kind clusters found.\n", err: errors.New("exit status 1"), want: false},
+		{name: "name in a notice of kind", output: "using test-cluster due to KIND_EXPERIMENTAL_PROVIDER\nother-cluster\n", want: false},
 		{name: "real failure propagates", output: "boom\n", err: errors.New("exit status 2"), wantErr: true},
 	}
 	for _, tt := range tests {

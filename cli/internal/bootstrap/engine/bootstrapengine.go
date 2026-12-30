@@ -20,21 +20,20 @@
 package engine
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/sitespec"
 	"github.com/dsx-ai-factory/nvke/cli/internal/envalias"
+	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
 )
 
 const (
@@ -201,18 +200,24 @@ type ExecCommandRunner struct{}
 
 // Run implements CommandRunner.
 func (ExecCommandRunner) Run(ctx context.Context, env map[string]string, name string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
-	if len(env) > 0 {
-		cmd.Env = os.Environ()
-		for k, v := range env {
-			cmd.Env = append(cmd.Env, k+"="+v)
-		}
+	cmd := extcmd.New(name, args...)
+	for k, v := range env {
+		cmd.Env(k, v)
 	}
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	err := cmd.Run()
-	return out.String(), err
+	return cmd.CombinedOutput(ctx)
+}
+
+func (e *Engine) kind() extcmd.Kind {
+	return extcmd.Kind{Run: func(ctx context.Context, name string, args ...string) (string, error) {
+		return e.runner.Run(ctx, kindEnv(), name, args...)
+	}}
+}
+
+// ContainerRuntime runs the container runtime of the bootstrap cluster through the command runner.
+func (e *Engine) ContainerRuntime() extcmd.ContainerRuntime {
+	return extcmd.ContainerRuntime{Program: RuntimeCLI, Run: func(ctx context.Context, name string, args ...string) (string, error) {
+		return e.runner.Run(ctx, nil, name, args...)
+	}}
 }
 
 // Cluster is a created, running bootstrap Kind cluster.
@@ -223,7 +228,7 @@ type Cluster struct {
 
 // Engine drives the lifecycle of the ephemeral bootstrap Kind cluster.
 type Engine struct {
-	Runner CommandRunner
+	runner CommandRunner
 	log    *slog.Logger
 }
 
@@ -236,7 +241,7 @@ func New(runner CommandRunner, log *slog.Logger) *Engine {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Engine{Runner: runner, log: log.With("component", "bootstrapengine")}
+	return &Engine{runner: runner, log: log.With("component", "bootstrapengine")}
 }
 
 // Create stands up the ephemeral Kind cluster described by cfg and waits for
@@ -264,27 +269,24 @@ func (e *Engine) Create(ctx context.Context, cfg Config) (*Cluster, error) {
 	}
 	defer cleanup()
 
-	args := []string{
-		"create", "cluster",
-		"--name", cfg.ClusterName,
-		"--config", configPath,
-		// --retain suppresses kind's own cleanup of a failed create. Without
+	cluster := extcmd.KindCluster{
+		Name:   cfg.ClusterName,
+		Config: configPath,
+		// Retain suppresses kind's own cleanup of a failed create. Without
 		// it kind deletes the node container as it exits, which takes the
 		// kubelet journal and the control-plane static pod logs with it — so
 		// a `kubeadm init` that never brings the API server up reports only
 		// "connection refused" and leaves nothing to explain why. The failure
 		// path below collects those and then deletes, so a caller sees the
 		// same end state as before, minus the missing evidence.
-		"--retain",
-	}
-	if cfg.WaitReady > 0 {
-		args = append(args, "--wait", cfg.WaitReady.String())
+		Retain: true,
+		Wait:   cfg.WaitReady,
 	}
 
 	e.log.Info("creating bootstrap kind cluster", "bootstrap_kind_cluster", cfg.ClusterName)
-	if out, err := e.Runner.Run(ctx, kindEnv(), "kind", args...); err != nil {
+	if err := e.kind().CreateCluster(ctx, cluster); err != nil {
 		e.cleanUpFailedCreate(ctx, cfg)
-		return nil, fmt.Errorf("kind create cluster %s: %w\n%s", cfg.ClusterName, err, out)
+		return nil, err
 	}
 
 	// The mirror is configured before the node pulls an image.
@@ -337,11 +339,7 @@ func (e *Engine) Delete(ctx context.Context, clusterName string) error {
 	}
 
 	e.log.Info("deleting bootstrap kind cluster", "bootstrap_kind_cluster", clusterName)
-	out, err := e.Runner.Run(ctx, kindEnv(), "kind", "delete", "cluster", "--name", clusterName)
-	if err != nil {
-		return fmt.Errorf("kind delete cluster %s: %w\n%s", clusterName, err, out)
-	}
-	return nil
+	return e.kind().DeleteCluster(ctx, clusterName)
 }
 
 // Exists reports whether a kind cluster named clusterName is currently
@@ -349,22 +347,8 @@ func (e *Engine) Delete(ctx context.Context, clusterName string) error {
 // created it, the same way create/delete/load are, so this only sees clusters
 // created through containerd.
 func (e *Engine) Exists(ctx context.Context, clusterName string) (bool, error) {
-	out, err := e.Runner.Run(ctx, kindEnv(), "kind", "get", "clusters")
-	if err != nil {
-		// kind returns exit code 1 with "No kind clusters found." on stderr
-		// when none exist — that is not a failure of the query itself.
-		if strings.Contains(out, "No kind clusters found") {
-			return false, nil
-		}
-		return false, fmt.Errorf("kind get clusters: %w\n%s", err, out)
-	}
-	scanner := bufio.NewScanner(strings.NewReader(out))
-	for scanner.Scan() {
-		if strings.TrimSpace(scanner.Text()) == clusterName {
-			return true, nil
-		}
-	}
-	return false, nil
+	clusters, err := e.kind().Clusters(ctx)
+	return slices.Contains(clusters, clusterName), err
 }
 
 // Kubeconfig returns the path to a kubeconfig file for clusterName.
@@ -383,11 +367,9 @@ func (e *Engine) Kubeconfig(ctx context.Context, clusterName string) (string, er
 	}
 	path := filepath.Join(dir, "config")
 
-	out, err := e.Runner.Run(ctx, kindEnv(),
-		"kind", "export", "kubeconfig", "--name", clusterName, "--kubeconfig", path)
-	if err != nil {
+	if err := e.kind().ExportKubeconfig(ctx, clusterName, path); err != nil {
 		_ = os.RemoveAll(dir)
-		return "", fmt.Errorf("kind export kubeconfig %s: %w\n%s", clusterName, err, out)
+		return "", err
 	}
 	return path, nil
 }
@@ -415,26 +397,25 @@ func (e *Engine) LoadImage(ctx context.Context, clusterName, image string) error
 	e.log.Info("loading image into bootstrap kind cluster",
 		"bootstrap_kind_cluster", clusterName, "image", image)
 
-	archivePath, cleanup, err := saveImageArchive(ctx, e.Runner, e.log, image)
+	archivePath, cleanup, err := saveImageArchive(ctx, e.ContainerRuntime(), e.log, image)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
 
-	out, err := e.Runner.Run(ctx, kindEnv(), "kind", "load", "image-archive", archivePath, "--name", clusterName)
-	if err != nil {
-		return fmt.Errorf("kind load image-archive %s into %s: %w\n%s", image, clusterName, err, out)
+	if err := e.kind().LoadImageArchive(ctx, clusterName, archivePath); err != nil {
+		return fmt.Errorf("loading %s into %s: %w", image, clusterName, err)
 	}
 	return nil
 }
 
 // saveImageArchive saves image to a temp tarball via `nerdctl save`. The
 // caller must call cleanup once done with the file.
-func saveImageArchive(ctx context.Context, runner CommandRunner, log *slog.Logger, image string) (path string, cleanup func(), err error) {
-	if err := flattenToHostPlatform(ctx, runner, RuntimeCLI, image); err != nil {
+func saveImageArchive(ctx context.Context, containers extcmd.ContainerRuntime, log *slog.Logger, image string) (path string, cleanup func(), err error) {
+	if err := flattenToHostPlatform(ctx, containers, image); err != nil {
 		return "", nil, err
 	}
-	flags, names, err := prepareDigestRef(ctx, runner, log, RuntimeCLI, image)
+	allPlatforms, names, err := prepareDigestRef(ctx, containers, log, image)
 	if err != nil {
 		return "", nil, err
 	}
@@ -447,10 +428,10 @@ func saveImageArchive(ctx context.Context, runner CommandRunner, log *slog.Logge
 	_ = f.Close()
 	cleanup = func() { _ = os.Remove(archivePath) }
 
-	args := append(append([]string{"save"}, flags...), "-o", archivePath)
-	if out, err := runner.Run(ctx, nil, RuntimeCLI, append(args, names...)...); err != nil {
+	archive := extcmd.ImageArchive{Path: archivePath, Images: names, AllPlatforms: allPlatforms}
+	if err := containers.Save(ctx, archive); err != nil {
 		cleanup()
-		return "", nil, fmt.Errorf("%s save %s: %w\n%s", RuntimeCLI, image, err, out)
+		return "", nil, err
 	}
 	return archivePath, cleanup, nil
 }
@@ -471,12 +452,12 @@ func saveImageArchive(ctx context.Context, runner CommandRunner, log *slog.Logge
 // that call below) -- without it, `tag` fails with "not found" for a digest
 // `image inspect` just resolved, confirmed against a real nerdctl-provider
 // CI run: https://github.com/dsx-ai-factory/nvke/actions/runs/33088745329.
-func flattenToHostPlatform(ctx context.Context, runner CommandRunner, cli, image string) error {
+func flattenToHostPlatform(ctx context.Context, containers extcmd.ContainerRuntime, image string) error {
 	repo, ok := repoOfTaggedRef(image)
 	if !ok {
 		return nil
 	}
-	target, manifest, err := inspectTargetAndManifest(ctx, runner, cli, image)
+	target, manifest, err := inspectTargetAndManifest(ctx, containers, image)
 	if err != nil {
 		return err
 	}
@@ -499,14 +480,14 @@ func flattenToHostPlatform(ctx context.Context, runner CommandRunner, cli, image
 	// digests, so this only fetches the small manifest JSON, not the image
 	// again -- which the following tag can then find.
 	digestRef := repo + "@" + manifest
-	if out, err := runner.Run(ctx, nil, cli, "pull", digestRef); err != nil {
-		return fmt.Errorf("%s pull %s: %w\n%s", cli, digestRef, err, out)
+	if err := containers.Pull(ctx, digestRef); err != nil {
+		return err
 	}
 
 	// Retag image itself, not a new name: the node must end up holding the
 	// reference the pod spec asks for.
-	if out, err := runner.Run(ctx, nil, cli, "tag", digestRef, image); err != nil {
-		return fmt.Errorf("%s tag %s %s: %w\n%s", cli, digestRef, image, err, out)
+	if err := containers.Tag(ctx, digestRef, image); err != nil {
+		return err
 	}
 	return nil
 }
@@ -517,14 +498,14 @@ func flattenToHostPlatform(ctx context.Context, runner CommandRunner, cli, image
 // platform the index lists. It returns the save flags and the names to save,
 // the image and that tag. Any other reference is returned under its own name
 // with no flags.
-func prepareDigestRef(ctx context.Context, runner CommandRunner, log *slog.Logger, cli, image string) (flags, names []string, err error) {
+func prepareDigestRef(ctx context.Context, containers extcmd.ContainerRuntime, log *slog.Logger, image string) (allPlatforms bool, names []string, err error) {
 	tag, ok := localTagForDigestRef(image)
 	if !ok {
-		return nil, []string{image}, nil
+		return false, []string{image}, nil
 	}
-	target, manifest, err := inspectTargetAndManifest(ctx, runner, cli, image)
+	target, manifest, err := inspectTargetAndManifest(ctx, containers, image)
 	if err != nil {
-		return nil, nil, err
+		return false, nil, err
 	}
 	// The earlier pull fetched an index for this host's platform only, and
 	// kind imports with `ctr images import --all-platforms`, so the archive
@@ -532,10 +513,10 @@ func prepareDigestRef(ctx context.Context, runner CommandRunner, log *slog.Logge
 	if target != manifest {
 		log.Info("pulling every platform of the pinned image index; kind imports them all",
 			"image", image, "index", target)
-		if out, err := runner.Run(ctx, nil, cli, "pull", "--all-platforms", image); err != nil {
-			return nil, nil, fmt.Errorf("%s pull --all-platforms %s: %w\n%s", cli, image, err, out)
+		if err := containers.PullAllPlatforms(ctx, image); err != nil {
+			return false, nil, err
 		}
-		flags = []string{"--all-platforms"}
+		allPlatforms = true
 	}
 	// kind's import also names the archive import-<date>@sha256:<digest of the
 	// archive's index>. The node's CRI uses an image's first reference, tagged
@@ -544,26 +525,25 @@ func prepareDigestRef(ctx context.Context, runner CommandRunner, log *slog.Logge
 	// creating the container fails with "failed to check if this is a
 	// checkpoint image". A tagged name always sorts first.
 	log.Info("tagging the digest-pinned image so the node can resolve it", "image", image, "tag", tag)
-	if out, err := runner.Run(ctx, nil, cli, "tag", image, tag); err != nil {
-		return nil, nil, fmt.Errorf("%s tag %s %s: %w\n%s", cli, image, tag, err, out)
+	if err := containers.Tag(ctx, image, tag); err != nil {
+		return false, nil, err
 	}
-	return flags, []string{image, tag}, nil
+	return allPlatforms, []string{image, tag}, nil
 }
 
 // inspectTargetAndManifest returns the digest image points at and the digest
 // of the manifest for this host's platform. The two differ when image is a
 // multi-arch index.
-func inspectTargetAndManifest(ctx context.Context, runner CommandRunner, cli, image string) (target, manifest string, err error) {
-	out, err := runner.Run(ctx, nil, cli, "image", "inspect", "--mode=native",
-		"--format", "{{.Image.Target.Digest}} {{.ManifestDesc.Digest}}", image)
+func inspectTargetAndManifest(ctx context.Context, containers extcmd.ContainerRuntime, image string) (target, manifest string, err error) {
+	out, err := containers.InspectNativeImage(ctx, image, "{{.Image.Target.Digest}} {{.ManifestDesc.Digest}}")
 	if err != nil {
-		return "", "", fmt.Errorf("%s image inspect %s: %w\n%s", cli, image, err, out)
+		return "", "", err
 	}
 	// One line per store entry matching image, all the same pair.
 	line, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
 	target, manifest, ok := strings.Cut(line, " ")
 	if !ok || !strings.HasPrefix(manifest, "sha256:") {
-		return "", "", fmt.Errorf("%s image inspect %s: want two sha256 digests, got %q", cli, image, out)
+		return "", "", fmt.Errorf("%s image inspect %s: want two sha256 digests, got %q", containers.Program, image, out)
 	}
 	return target, manifest, nil
 }

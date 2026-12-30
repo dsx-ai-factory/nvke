@@ -17,7 +17,7 @@ List infrastructure providers installed on the management cluster
 
 List infrastructure providers installed on the management cluster.
 
-This reads the site's Kubernetes cluster directly rather than the controller API, so it needs the kubeconfig registered with 'nvkectl config set-site --kubeconfig' and kubectl on PATH.
+This reads the site's Kubernetes cluster directly rather than the controller API, so it needs the kubeconfig registered with 'nvkectl config set-site --kubeconfig'.
 
 CONFIGURED means the provider's CRDs are established, its manager is available, and its credentials Secret exists. It does not mean those credentials work.
 

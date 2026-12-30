@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os/exec"
 	"time"
 
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -19,6 +18,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/spirehandover"
+	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
 )
 
 // The pivot's steps, in the order Run takes them.
@@ -68,8 +68,7 @@ type Config struct {
 type execRunner struct{}
 
 func (execRunner) Run(ctx context.Context, name string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
-	return string(out), err
+	return extcmd.RunOnHost(ctx, name, args...)
 }
 
 // cluster is one side of the pivot.
@@ -78,6 +77,7 @@ type cluster struct {
 	kubeconfig string
 	kube       kubernetes.Interface
 	dyn        dynamic.Interface
+	kubectl    extcmd.Kubectl
 }
 
 type pivot struct {
@@ -134,6 +134,9 @@ func newPivot(cfg Config, seed, site *cluster) *pivot {
 	if p.runner == nil {
 		p.runner = execRunner{}
 	}
+	for _, c := range []*cluster{seed, site} {
+		c.kubectl = extcmd.Kubectl{Run: p.runner.Run, Kubeconfig: c.kubeconfig}
+	}
 	if p.log == nil {
 		p.log = slog.Default()
 	}
@@ -163,15 +166,6 @@ func (p *pivot) run(ctx context.Context) error {
 	}
 	p.log.Info("pivot complete: the site manages itself")
 	return nil
-}
-
-// kubectl runs kubectl against c.
-func (p *pivot) kubectl(ctx context.Context, c *cluster, args ...string) (string, error) {
-	out, err := p.runner.Run(ctx, "kubectl", append([]string{"--kubeconfig", c.kubeconfig}, args...)...)
-	if err != nil {
-		return out, fmt.Errorf("%s: kubectl %v: %w\n%s", c.name, args, err, out)
-	}
-	return out, nil
 }
 
 // poll calls done every PollInterval until it reports true, returns an error, or timeout passes.

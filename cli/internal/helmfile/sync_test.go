@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,7 +37,8 @@ test "$3" = --file && test -f "$4" || exit 1
 test "$5" = sync && test "$6" = --skip-deps || exit 1
 test "$KUBECONFIG" = "$EXPECTED_TARGET"
 test -z "${HELM_KUBEAPISERVER+x}${HELM_KUBECONTEXT+x}${HELM_KUBEASUSER+x}"
-test -z "${HELMFILE_KUBE_CONTEXT+x}${HELMFILE_NAMESPACE+x}${HELM_NAMESPACE+x}"
+test -z "${HELMFILE_KUBE_CONTEXT+x}${HELMFILE_NAMESPACE+x}"
+test "$HELM_NAMESPACE" = unrelated-target
 echo synced >&2
 exit "${TEST_EXIT:-0}"
 `), 0o700))
@@ -50,9 +52,20 @@ exit "${TEST_EXIT:-0}"
 		t.Setenv(name, "unrelated-target")
 	}
 
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
 	var diagnostics bytes.Buffer
 	require.NoError(t, helmfile.Sync(t.Context(), "bundle", "target", &diagnostics))
 	require.Equal(t, "synced\n", diagnostics.String())
+	// The environment of the test run can hold more HELM_KUBE variables, so check each name on its own.
+	for _, name := range []string{"HELMFILE_KUBE_CONTEXT", "HELMFILE_NAMESPACE", "HELM_KUBEAPISERVER", "HELM_KUBEASUSER", "HELM_KUBECONTEXT"} {
+		require.Contains(t, logged.String(), name)
+	}
+	require.NotContains(t, logged.String(), "HELM_NAMESPACE")
+	require.NotContains(t, logged.String(), "unrelated-target")
 
 	t.Setenv("TEST_EXIT", "9")
 	var exitErr *exec.ExitError
@@ -103,7 +116,7 @@ func TestSyncReturnsAfterCancelWhenDiagnosticsBlock(t *testing.T) {
 	select {
 	case err := <-done:
 		require.ErrorIs(t, err, context.Canceled)
-		require.ErrorContains(t, err, "copy of Helmfile output did not finish")
+		require.ErrorContains(t, err, "copy of helmfile output did not finish")
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "sync did not return while the diagnostics writer was blocked")
 	}
