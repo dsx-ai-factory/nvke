@@ -321,14 +321,14 @@ func managementPlaneDocument(path string) ([]byte, bool) {
 }
 
 // loadManagementPlane reads the management plane document in raw, which the file at path holds, and the install manifest it pins.
-// It returns the site spec that the document describes and the bundles that the manifest selects.
+// It returns the site spec that the document describes and the manifest.
 func loadManagementPlane(
 	ctx context.Context,
 	path string,
 	raw []byte,
 	opts *bootstrapSiteOptions,
 	openRepository func(string) (oras.ReadOnlyTarget, error),
-) (*sitespec.SiteSpec, map[installmanifest.BundleType]installmanifest.BundleDescriptor, error) {
+) (*sitespec.SiteSpec, *installmanifest.PinnedManifest, error) {
 	if os.Getenv(installManifestEnableEnv) != "1" {
 		return nil, nil, fmt.Errorf("%s is a management plane document, which is a work in progress and not available yet; set %s=1 to enable it",
 			path, installManifestEnableEnv)
@@ -337,7 +337,7 @@ func loadManagementPlane(
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", path, err)
 	}
-	manifest, selected, err := installmanifest.ReadPinnedManifest(ctx, plane.Spec.InstallManifestRef, filepath.Dir(path), openRepository)
+	manifest, err := installmanifest.ReadPinnedManifest(ctx, plane.Spec.InstallManifestRef, filepath.Dir(path), openRepository)
 	if err != nil {
 		return nil, nil, fmt.Errorf("management plane file %s: %w", path, err)
 	}
@@ -346,7 +346,7 @@ func loadManagementPlane(
 	if err != nil {
 		return nil, nil, err
 	}
-	return inv, selected, nil
+	return inv, manifest, nil
 }
 
 // cleanupTimeout bounds each post-failure cleanup step. The steps run on a
@@ -393,7 +393,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// Only an install manifest selects bundles.
 	var (
 		inv      *sitespec.SiteSpec
-		selected map[installmanifest.BundleType]installmanifest.BundleDescriptor
+		manifest *installmanifest.PinnedManifest
 		fileKind = "site spec"
 	)
 	raw, isManagementPlane := managementPlaneDocument(opts.siteSpec)
@@ -403,7 +403,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		if absErr != nil {
 			return absErr
 		}
-		inv, selected, err = loadManagementPlane(ctx, path, raw, opts, openRepository)
+		inv, manifest, err = loadManagementPlane(ctx, path, raw, opts, openRepository)
 	} else {
 		inv, err = sitespec.Load(opts.siteSpec, sitespec.WithAllowControlPlaneWithoutVIP(opts.allowControlPlaneWithoutVIP))
 	}
@@ -447,8 +447,8 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	fetcher := installmanifest.BundleFetcher{OpenRepository: openRepository, Policy: installmanifest.SignerPolicy{
 		PublicKey: os.Getenv(bundleSignerKeyEnv), AllowUnsignedLocal: os.Getenv(allowUnsignedLocalBundleEnv) == "1",
 	}}
-	if len(selected) > 0 {
-		if err := fetcher.CheckDescriptors(selected); err != nil {
+	if manifest != nil {
+		if err := fetcher.CheckBundles(manifest); err != nil {
 			return err
 		}
 	}
@@ -466,7 +466,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	if err := requireContainerRuntime(opts.lookPath); err != nil {
 		return err
 	}
-	if _, ok := selected[installmanifest.SeedBundle]; ok {
+	if manifest != nil {
 		if err := requireBundleTools(opts.lookPath); err != nil {
 			return err
 		}
@@ -498,7 +498,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 
 	// Fetch, verify and unpack the bundles before the cluster name is taken and Kind runs.
 	var bundles map[installmanifest.BundleType]nvkedeploy.UnpackedBundle
-	if len(selected) > 0 {
+	if manifest != nil {
 		var bundlesDir string
 		bundlesDir, err = os.MkdirTemp("", "nvke-bundle-")
 		if err != nil {
@@ -509,7 +509,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 				logger.Warn("could not remove the unpacked bundles", "dir", bundlesDir, "err", removeErr)
 			}
 		}()
-		bundles, err = fetchAndUnpackBundles(ctx, fetcher, selected, bundlesDir)
+		bundles, err = fetchAndUnpackBundles(ctx, fetcher, manifest, bundlesDir)
 		if err != nil {
 			return err
 		}
@@ -1498,15 +1498,15 @@ func requireContainerRuntime(lookPath func(string) (string, error)) error {
 	return nil
 }
 
-// fetchAndUnpackBundles fetches every bundle in selected and unpacks each one
+// fetchAndUnpackBundles fetches every bundle of manifest and unpacks each one
 // with its deployment tool into its own directory under dir.
 func fetchAndUnpackBundles(
 	ctx context.Context,
 	fetcher installmanifest.BundleFetcher,
-	selected map[installmanifest.BundleType]installmanifest.BundleDescriptor,
+	manifest *installmanifest.PinnedManifest,
 	dir string,
 ) (map[installmanifest.BundleType]nvkedeploy.UnpackedBundle, error) {
-	fetched, err := fetcher.FetchBundles(ctx, selected, os.Stderr)
+	fetched, err := fetcher.FetchBundles(ctx, manifest, os.Stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -1516,7 +1516,7 @@ func fetchAndUnpackBundles(
 		unpackDir := filepath.Join(dir, string(bundleType))
 		bundles[bundleType], err = nvkedeploy.UnpackBundle(ctx, string(bundleType), string(bundle.DeploymentTool), bundle.Archive, unpackDir)
 		if err != nil {
-			return nil, fmt.Errorf("unpack %s bundle %s: %w", bundleType, selected[bundleType].Digest, err)
+			return nil, fmt.Errorf("unpack %s bundle %s: %w", bundleType, bundle.Digest, err)
 		}
 	}
 	return bundles, nil
