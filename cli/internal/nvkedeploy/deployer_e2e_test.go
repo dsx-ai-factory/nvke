@@ -14,22 +14,23 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/opencontainers/go-digest"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/bootstrap/engine"
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath"
 	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy"
-	"github.com/dsx-ai-factory/nvke/cli/schemas/v1alpha1"
 )
 
 var (
 	registryHost     = flag.String("registry", "", "disposable registry host")
-	seedDigest       = flag.String("seed-digest", "", "seed OCI manifest digest")
+	installManifest  = flag.String("install-manifest", "", "install manifest file that names the seed bundle")
 	signerKey        = flag.String("signer", "", "operator public key")
 	wrongSignerKey   = flag.String("wrong-signer", "", "untrusted public key")
 	tempDir          = flag.String("temp-dir", "", "consumer temporary directory")
@@ -73,16 +74,16 @@ func TestRegistryToKind(t *testing.T) {
 		OpenRepository: deploypath.Registries(hosts),
 		Policy:         installmanifest.SignerPolicy{PublicKey: *wrongSignerKey, OfflineKey: true, PlainHTTP: hosts},
 	}
-	manifest := &installmanifest.PinnedManifest{InstallManifest: v1alpha1.InstallManifest{Spec: v1alpha1.InstallManifestSpec{
-		SeedBundle: v1alpha1.Bundle{
-			DeploymentTool: string(installmanifest.Helmfile),
-			Location:       "oci://" + *registryHost + "/nvke/seed",
-			Digest:         *seedDigest,
-		},
-	}}}
+	// Pin the manifest file as a management plane document pins it.
+	raw, err := os.ReadFile(*installManifest)
+	require.NoError(t, err)
+	ref := "file:./" + filepath.Base(*installManifest) + "@" + digest.FromBytes(raw).String()
+	manifest, err := installmanifest.ReadPinnedManifest(ctx, ref, filepath.Dir(*installManifest), fetcher.OpenRepository)
+	require.NoError(t, err)
+	seedSubject := strings.TrimPrefix(manifest.Spec.SeedBundle.Location, "oci://") + "@" + manifest.Spec.SeedBundle.Digest
 	var cosignOutput bytes.Buffer
-	_, err := fetcher.FetchBundles(ctx, manifest, io.MultiWriter(os.Stderr, &cosignOutput))
-	require.ErrorContains(t, err, "verify signature for "+*registryHost+"/nvke/seed@"+*seedDigest)
+	_, err = fetcher.FetchBundles(ctx, manifest, io.MultiWriter(os.Stderr, &cosignOutput))
+	require.ErrorContains(t, err, "verify signature for "+seedSubject)
 	// Cosign found the signature and rejected it for this key.
 	require.Contains(t, cosignOutput.String(), "failed to verify signature")
 	requireEmptyDir(t, *tempDir)

@@ -26,7 +26,7 @@ KIND_EXPERIMENTAL_PROVIDER=docker cli/e2e/bootstrap-with-manifest/helmfile-smoke
 
 On macOS use `MAKE=gmake`. For a render alone, run `./stage-seed.sh <new-directory> <provider-image:tag> <controller-image:tag>` from this directory, then `helmfile --file <new-directory>/helmfile.yaml template --skip-deps`. Staging uses the pinned upstream inputs and local charts.
 
-The smoke publishes the staged seed as one signed bundle in a disposable loopback registry. It signs the manifest digest with a temporary Cosign key. It removes the staged files before the deploy.
+The smoke publishes the staged seed as one signed bundle in a disposable loopback registry. It signs the manifest digest with a temporary Cosign key. It writes an install manifest that names the bundle by that digest, and the test reads the bundle from the manifest. It removes the staged files before the deploy.
 
 The test rejects a bundle signed with another key before it creates the Kind cluster. With the trusted key, it loads the two local images into the cluster and deploys the bundle twice. After each deploy, `check-nvke-stack.sh` checks the ten Helm releases, the workloads, the controller's SPIRE entry and the database login. The second deploy must leave the database Secrets unchanged. The test deletes the cluster at the end.
 
