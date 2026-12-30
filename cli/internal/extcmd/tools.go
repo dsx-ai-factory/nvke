@@ -274,13 +274,20 @@ func (k Kind) DeleteCluster(ctx context.Context, name string) error {
 func (k Kind) Clusters(ctx context.Context) ([]string, error) {
 	out, err := output(ctx, k.Run, KindProgram, "get", "clusters")
 	if err != nil {
-		// kind exits with 1 and this message when there is no cluster.
+		// Some kind versions exit with 1 and this message when there is no cluster.
 		if strings.Contains(OutputOf(err), "No kind clusters found") {
 			return nil, nil
 		}
 		return nil, err
 	}
-	return strings.Fields(out), nil
+	// The output also holds the notices of kind. A notice has spaces and a cluster name has none.
+	var clusters []string
+	for line := range strings.Lines(out) {
+		if name := strings.TrimSpace(line); name != "" && !strings.ContainsAny(name, " \t") {
+			clusters = append(clusters, name)
+		}
+	}
+	return clusters, nil
 }
 
 // ExportKubeconfig writes the kubeconfig of the cluster name to path.

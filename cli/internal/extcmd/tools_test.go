@@ -269,6 +269,15 @@ func TestMethodsInterpretTheOutput(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, clusters)
 
+	// kind writes its notices to stderr, and the runner returns stdout and stderr together.
+	clusters, err = extcmd.Kind{Run: answer("using nerdctl due to KIND_EXPERIMENTAL_PROVIDER\nseed\n", nil)}.Clusters(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []string{"seed"}, clusters)
+
+	clusters, err = extcmd.Kind{Run: answer("No kind clusters found.\n", nil)}.Clusters(ctx)
+	require.NoError(t, err)
+	require.Empty(t, clusters)
+
 	_, err = extcmd.Kind{Run: answer("cannot reach containerd\n", errors.New("exit status 1"))}.Clusters(ctx)
 	require.ErrorContains(t, err, "cannot reach containerd")
 
