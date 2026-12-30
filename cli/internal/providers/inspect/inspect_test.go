@@ -531,6 +531,25 @@ func TestInspect_ForbiddenListNamesThePermission(t *testing.T) {
 	}
 }
 
+func TestInspect_KubeconfigPathDoesNotSelectThePermissionMessage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "forbidden", "kubeconfig")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("creating the kubeconfig directory: %v", err)
+	}
+	if err := os.WriteFile(path, []byte("apiVersion: v1\n"), 0o600); err != nil {
+		t.Fatalf("writing kubeconfig: %v", err)
+	}
+	r := &fakeRunner{failures: map[string]string{"get crd": "The connection to the server was refused"}}
+
+	_, err := Inspect(context.Background(), r, unusedLister(t), path)
+	if err == nil {
+		t.Fatal("Inspect succeeded despite being unable to list CRDs")
+	}
+	if strings.Contains(err.Error(), "cluster-wide") {
+		t.Errorf("error = %q, want no permission message for a refused connection", err)
+	}
+}
+
 // TestInspect_ArgvIsExact pins the questions asked of the cluster. The
 // arguments are the whole behaviour of a command that shells out, so a change
 // here should be deliberate.

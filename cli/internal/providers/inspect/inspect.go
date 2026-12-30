@@ -21,8 +21,10 @@ package inspect
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -476,12 +478,11 @@ func secretPresent(ctx context.Context, r Runner, kubeconfig, namespace, name st
 // restriction rather than the symptom. A kubeconfig scoped to one namespace
 // cannot list cluster-scoped resources, and that reads nothing like an outage.
 func clusterError(what string, err error) error {
-	lower := strings.ToLower(err.Error())
 	switch {
-	case strings.Contains(lower, "forbidden"):
+	case strings.Contains(strings.ToLower(extcmd.OutputOf(err)), "forbidden"):
 		return fmt.Errorf("%s: the site kubeconfig may not list CRDs and Deployments cluster-wide, "+
 			"which this command needs: %w", what, err)
-	case strings.Contains(lower, "executable file not found"):
+	case errors.Is(err, exec.ErrNotFound):
 		return fmt.Errorf("%s: kubectl was not found on PATH; nvkectl needs it to read the management cluster: %w", what, err)
 	default:
 		return fmt.Errorf("%s: %w", what, err)
