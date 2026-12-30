@@ -97,4 +97,7 @@ func TestDecodeRejectsASecondDocument(t *testing.T) {
 	require.NoError(t, err)
 	_, err = v1alpha1.DecodeManagementPlane(append(plane, second...))
 	require.ErrorContains(t, err, "more than one YAML document")
+
+	_, err = v1alpha1.DecodeManagementPlane(append(plane, "\n---\nbroken: [\n"...))
+	require.Error(t, err, "a second document that does not parse")
 }

@@ -9,6 +9,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -140,8 +141,13 @@ func decode(data []byte, schema string, document any) error {
 	// The decoders below read the first YAML document only. A trailing separator starts an empty document.
 	documents := yamlv3.NewDecoder(bytes.NewReader(data))
 	var first, second yamlv3.Node
-	if err := documents.Decode(&first); err == nil && documents.Decode(&second) == nil && !emptyDocument(&second) {
-		return errors.New("the file holds more than one YAML document")
+	if err := documents.Decode(&first); err == nil {
+		switch err := documents.Decode(&second); {
+		case err == nil && !emptyDocument(&second):
+			return errors.New("the file holds more than one YAML document")
+		case err != nil && !errors.Is(err, io.EOF):
+			return err
+		}
 	}
 	var untyped any
 	if err := yaml.UnmarshalStrict(data, &untyped); err != nil {
