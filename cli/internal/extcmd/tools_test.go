@@ -134,7 +134,7 @@ func TestToolsBuildTheirCommandLines(t *testing.T) {
 		},
 		{
 			name: "helm command",
-			run:  func() error { return helm.Command(ctx, "upgrade", "--install", "spire") },
+			run:  func() error { return helm.RunArgs(ctx, "upgrade", "--install", "spire") },
 			want: "helm --kubeconfig seed.kubeconfig upgrade --install spire",
 		},
 		{
@@ -186,7 +186,7 @@ func TestToolsBuildTheirCommandLines(t *testing.T) {
 		},
 		{
 			name: "container runtime command",
-			run:  output(func() (string, error) { return nerdctl.Command(ctx, "ps", "-a") }),
+			run:  output(func() (string, error) { return nerdctl.RunArgs(ctx, "ps", "-a") }),
 			want: "nerdctl ps -a",
 		},
 		{

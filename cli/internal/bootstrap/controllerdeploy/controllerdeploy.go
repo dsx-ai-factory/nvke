@@ -1037,7 +1037,7 @@ func (e *Engine) helm(ctx context.Context, kubeconfigPath string, args ...string
 	// ones anyway keeps a future argument that carries one out of the error.
 	shown := redact.Text(strings.Join(args, " "))
 	for attempt := 1; ; attempt++ {
-		err := extcmd.Helm{Run: e.Runner.Run, Kubeconfig: kubeconfigPath}.Command(ctx, args...)
+		err := extcmd.Helm{Run: e.Runner.Run, Kubeconfig: kubeconfigPath}.RunArgs(ctx, args...)
 		if err == nil {
 			return nil
 		}

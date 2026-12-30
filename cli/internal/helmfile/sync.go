@@ -37,7 +37,7 @@ func Sync(ctx context.Context, directory, kubeconfig string, diagnostics io.Writ
 				name == "HELMFILE_NAMESPACE" || name == "HELM_NAMESPACE" || name == "KUBECONFIG"
 		}).
 		Env("KUBECONFIG", target).
-		Output(diagnostics).
+		OutputTo(diagnostics).
 		// Helmfile delegates mutations to Helm. Stop the entire sync when the caller cancels.
 		// Give Helm time to mark an interrupted release failed before forcing remaining children to exit.
 		StopGroupOnCancel(3 * time.Second)

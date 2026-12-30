@@ -50,7 +50,7 @@ func (e *Engine) dumpCreateFailure(ctx context.Context, cfg Config) {
 	var report strings.Builder
 	for _, probe := range createFailureProbes(node) {
 		report.WriteString("### " + probe.label + "\n")
-		out, err := e.ContainerRuntime().Command(ctx, probe.args...)
+		out, err := e.ContainerRuntime().RunArgs(ctx, probe.args...)
 		report.WriteString(out)
 		if err != nil {
 			report.WriteString(err.Error() + "\n")

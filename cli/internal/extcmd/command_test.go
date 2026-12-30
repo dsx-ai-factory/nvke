@@ -51,7 +51,7 @@ func TestRunWritesOutput(t *testing.T) {
 
 	t.Run("to a writer that is not a file", func(t *testing.T) {
 		var output bytes.Buffer
-		require.NoError(t, extcmd.New("sh", "-c", script).Output(&output).Run(t.Context()))
+		require.NoError(t, extcmd.New("sh", "-c", script).OutputTo(&output).Run(t.Context()))
 		require.Equal(t, "to-stdout\nto-stderr\n", output.String())
 	})
 	t.Run("to a file", func(t *testing.T) {
@@ -59,7 +59,7 @@ func TestRunWritesOutput(t *testing.T) {
 		file, err := os.Create(path)
 		require.NoError(t, err)
 		defer file.Close()
-		require.NoError(t, extcmd.New("sh", "-c", script).Output(file).Run(t.Context()))
+		require.NoError(t, extcmd.New("sh", "-c", script).OutputTo(file).Run(t.Context()))
 		written, err := os.ReadFile(path)
 		require.NoError(t, err)
 		require.Equal(t, "to-stdout\nto-stderr\n", string(written))
@@ -71,7 +71,7 @@ func TestRunWritesOutput(t *testing.T) {
 
 func TestRunWritesStderrOnly(t *testing.T) {
 	var output bytes.Buffer
-	require.NoError(t, extcmd.New("sh", "-c", "echo to-stdout; echo to-stderr >&2").Stderr(&output).Run(t.Context()))
+	require.NoError(t, extcmd.New("sh", "-c", "echo to-stdout; echo to-stderr >&2").StderrTo(&output).Run(t.Context()))
 	require.Equal(t, "to-stderr\n", output.String())
 }
 

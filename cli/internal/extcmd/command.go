@@ -71,14 +71,14 @@ func (c *Command) DropEnv(drop func(name string) bool) *Command {
 	return c
 }
 
-// Output sends stdout and stderr to w. Run discards them when w is nil.
-func (c *Command) Output(w io.Writer) *Command {
+// OutputTo sends stdout and stderr to w. Run discards them when w is nil.
+func (c *Command) OutputTo(w io.Writer) *Command {
 	c.output, c.stderrOnly = w, false
 	return c
 }
 
-// Stderr sends stderr to w. Run discards stdout.
-func (c *Command) Stderr(w io.Writer) *Command {
+// StderrTo sends stderr to w. Run discards stdout.
+func (c *Command) StderrTo(w io.Writer) *Command {
 	c.output, c.stderrOnly = w, true
 	return c
 }

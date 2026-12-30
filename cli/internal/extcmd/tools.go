@@ -209,8 +209,8 @@ type Helm struct {
 	Kubeconfig string
 }
 
-// Command runs helm with args.
-func (h Helm) Command(ctx context.Context, args ...string) error {
+// RunArgs runs helm with args.
+func (h Helm) RunArgs(ctx context.Context, args ...string) error {
 	return run(ctx, h.Run, helmProgram, append([]string{"--kubeconfig", h.Kubeconfig}, args...)...)
 }
 
@@ -307,8 +307,8 @@ type ContainerRuntime struct {
 	Program string
 }
 
-// Command runs the container runtime with args and returns its output.
-func (r ContainerRuntime) Command(ctx context.Context, args ...string) (string, error) {
+// RunArgs runs the container runtime with args and returns its output.
+func (r ContainerRuntime) RunArgs(ctx context.Context, args ...string) (string, error) {
 	return output(ctx, r.Run, r.Program, args...)
 }
 
@@ -319,7 +319,7 @@ func (r ContainerRuntime) InspectImage(ctx context.Context, image string) error 
 
 // InspectNativeImage prints the containerd record of image through the Go template format.
 func (r ContainerRuntime) InspectNativeImage(ctx context.Context, image, format string) (string, error) {
-	return r.Command(ctx, "image", "inspect", "--mode=native", "--format", format, image)
+	return r.RunArgs(ctx, "image", "inspect", "--mode=native", "--format", format, image)
 }
 
 // Pull pulls image for the platform of this host.
