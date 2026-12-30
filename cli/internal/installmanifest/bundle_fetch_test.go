@@ -136,7 +136,6 @@ func TestRejectsManifestBeforeDownload(t *testing.T) {
 		{"deployment tool", dir, withManagementPlane(func(b *v1alpha1.Bundle) { b.DeploymentTool = "argocd" }), `management-plane bundle sha256:.*unsupported deployment tool "argocd"`},
 		{"digest", dir, withManagementPlane(func(b *v1alpha1.Bundle) { b.Digest = "sha256:short" }), "management-plane bundle .*expected a pinned SHA-256 digest"},
 		{"digest algorithm", dir, withManagementPlane(func(b *v1alpha1.Bundle) { b.Digest = digest.SHA512.FromString("bundle").String() }), "management-plane bundle .*expected a pinned SHA-256 digest"},
-		{"location scheme", dir, withManagementPlane(func(b *v1alpha1.Bundle) { b.Location = "https://example.org/site.tar.gz" }), `management-plane bundle .*must start with oci:// or file:\./`},
 		{"local archive of a manifest from a registry", "", installManifest(seed, nil), `seed bundle .*location file:\./missing\.tar\.gz: an install manifest from a registry requires oci:// bundle locations`},
 		{"manifest directory that is not absolute", "release", installManifest(seed, &seed), "seed bundle .*must be absolute"},
 		{"repository with a tag", dir, withManagementPlane(inRegistry("example.org/nvke/site:latest")), "management-plane bundle .*without a tag or digest"},

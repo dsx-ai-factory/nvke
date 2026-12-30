@@ -61,6 +61,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile/helmfiletest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy/nvkedeploytest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
+	"github.com/dsx-ai-factory/nvke/cli/schemas/v1alpha1"
 	api "github.com/dsx-ai-factory/nvke/controller/api"
 )
 
@@ -3027,6 +3028,24 @@ func TestRunBootstrapSiteUnpacksBundlesBeforeKind(t *testing.T) {
 	}
 }
 
+func TestRequireBundleToolsRequiresCosignOnlyForABundleInARegistry(t *testing.T) {
+	withoutCosign := func(name string) (string, error) {
+		if name == "cosign" {
+			return "", exec.ErrNotFound
+		}
+		return runtimeOnPath(name)
+	}
+	local := v1alpha1.Bundle{Location: "file:./seed.tar.gz"}
+	inRegistry := v1alpha1.Bundle{Location: "oci://registry.example.com/nvke/site"}
+
+	manifest := &v1alpha1.InstallManifest{}
+	manifest.Spec.SeedBundle = local
+	require.NoError(t, requireBundleTools(withoutCosign, manifest))
+
+	manifest.Spec.ManagementPlaneBundle = &inRegistry
+	require.ErrorContains(t, requireBundleTools(withoutCosign, manifest), "cosign is required to verify the bundle signatures")
+}
+
 func TestRunBootstrapSiteChecksTheHostBeforeFetchingBundles(t *testing.T) {
 	_, pin := pushSeedBundle(t)
 	for _, tt := range []struct{ name, missingTool, want string }{
@@ -3231,7 +3250,7 @@ func TestRunBootstrapSiteRejectsAManagementPlaneDocument(t *testing.T) {
 		},
 		{
 			name: "a local bundle without the opt-in", env: with("NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE", ""),
-			want: "a local archive is unsigned and requires operator opt-in",
+			want: "a local archive is unsigned and requires operator opt-in: set NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE=1",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -3263,6 +3282,7 @@ func TestRunBootstrapSiteRejectsAnImageOverrideWithAManagementPlaneDocument(t *t
 		{name: "provider image flag", opts: bootstrapSiteOptions{provisionedProviderImage: "registry.example/provisioned:edge"}, want: "--provisioned-provider-image cannot be set"},
 		{name: "controller image variable", env: [2]string{"NVKECTL_NVKE_CONTROLLER_IMAGE", "registry.example/nvke-controller:edge"}, want: "NVKECTL_NVKE_CONTROLLER_IMAGE cannot be set"},
 		{name: "provider image variable", env: [2]string{"NVKECTL_CAPI_PROVISIONED_IMAGE", "registry.example/provisioned:edge"}, want: "NVKECTL_CAPI_PROVISIONED_IMAGE cannot be set"},
+		{name: "release flag", opts: bootstrapSiteOptions{release: "release.json"}, want: "--release cannot be set"},
 		{name: "provider image variable under its previous name", env: [2]string{"NKECTL_CAPI_PROVISIONED_IMAGE", "registry.example/provisioned:edge"}, want: "NKECTL_CAPI_PROVISIONED_IMAGE cannot be set"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -3340,5 +3360,5 @@ spec:
 	require.Equal(t, []string{"registry.example.com/nvke/install-manifest"}, opened, "a dry run reads the manifest and no bundle")
 
 	t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "")
-	require.ErrorContains(t, run(), "a signed bundle requires the operator's Cosign public key")
+	require.ErrorContains(t, run(), "a signed bundle requires the operator's Cosign public key: set NVKECTL_BUNDLE_SIGNER_KEY")
 }

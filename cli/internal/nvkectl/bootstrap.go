@@ -321,7 +321,6 @@ func managementPlaneDocument(path string) ([]byte, bool) {
 }
 
 // loadManagementPlane reads the management plane document in raw, which the file at path holds, and the install manifest it pins.
-// It returns the site spec that the document describes, the manifest and the directory of the manifest file.
 func loadManagementPlane(
 	ctx context.Context,
 	path string,
@@ -361,6 +360,9 @@ func imageOverrides(opts *bootstrapSiteOptions) []string {
 	}
 	if opts.provisionedProviderImage != "" {
 		set = append(set, "--provisioned-provider-image")
+	}
+	if opts.release != "" {
+		set = append(set, "--release")
 	}
 	for _, name := range []string{"NVKECTL_NVKE_CONTROLLER_IMAGE", "NVKECTL_CAPI_PROVISIONED_IMAGE"} {
 		if os.Getenv(name) != "" {
@@ -415,9 +417,8 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// The file is a site spec, or a management plane document that pins an install manifest.
 	// Only an install manifest selects bundles.
 	var (
-		inv      *sitespec.SiteSpec
-		manifest *v1alpha1.InstallManifest
-		// manifestDir is the directory of the install manifest file.
+		inv         *sitespec.SiteSpec
+		manifest    *v1alpha1.InstallManifest
 		manifestDir string
 		fileKind    = "site spec"
 	)
@@ -473,7 +474,13 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		PublicKey: os.Getenv(bundleSignerKeyEnv), AllowUnsignedLocal: os.Getenv(allowUnsignedLocalBundleEnv) == "1",
 	}}
 	if manifest != nil {
-		if err := fetcher.CheckBundles(manifest); err != nil {
+		err := fetcher.CheckBundles(manifest)
+		switch {
+		case errors.Is(err, installmanifest.ErrSignerKeyRequired):
+			return fmt.Errorf("%w: set %s", err, bundleSignerKeyEnv)
+		case errors.Is(err, installmanifest.ErrUnsignedLocalBundle):
+			return fmt.Errorf("%w: set %s=1", err, allowUnsignedLocalBundleEnv)
+		case err != nil:
 			return err
 		}
 	}
@@ -492,7 +499,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		return err
 	}
 	if manifest != nil {
-		if err := requireBundleTools(opts.lookPath); err != nil {
+		if err := requireBundleTools(opts.lookPath, manifest); err != nil {
 			return err
 		}
 	}
@@ -1547,15 +1554,19 @@ func fetchAndUnpackBundles(
 	return bundles, nil
 }
 
-// requireBundleTools reports a missing cosign or helmfile before the bundles are fetched.
-func requireBundleTools(lookPath func(string) (string, error)) error {
+// requireBundleTools reports a missing helmfile, or a missing cosign for a bundle in a registry, before the bundles are fetched.
+func requireBundleTools(lookPath func(string) (string, error), manifest *v1alpha1.InstallManifest) error {
 	if lookPath == nil {
 		lookPath = exec.LookPath
 	}
-	for _, tool := range []struct{ name, use string }{
-		{extcmd.CosignProgram, "verify the bundle signatures"},
-		{extcmd.HelmfileProgram, "deploy the seed bundle"},
-	} {
+	tools := []struct{ name, use string }{{extcmd.HelmfileProgram, "deploy the seed bundle"}}
+	inRegistry := func(bundle *v1alpha1.Bundle) bool {
+		return bundle != nil && strings.HasPrefix(bundle.Location, "oci://")
+	}
+	if inRegistry(&manifest.Spec.SeedBundle) || inRegistry(manifest.Spec.ManagementPlaneBundle) {
+		tools = append(tools, struct{ name, use string }{extcmd.CosignProgram, "verify the bundle signatures"})
+	}
+	for _, tool := range tools {
 		if _, err := lookPath(tool.name); err != nil {
 			return fmt.Errorf("%s is required to %s but was not found on PATH: %w", tool.name, tool.use, err)
 		}

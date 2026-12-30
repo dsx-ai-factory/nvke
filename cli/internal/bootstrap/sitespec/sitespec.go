@@ -485,7 +485,6 @@ func FromManagementPlane(plane v1alpha1.ManagementPlane, provider Provider, path
 	return inv, nil
 }
 
-// decodeAndValidate reads the site spec that v holds, applies defaults and validates it.
 // path names the file that relative paths are resolved from.
 func decodeAndValidate(v *viper.Viper, path string, withCA bool, opts loadOptions) (*SiteSpec, error) {
 	var inv SiteSpec

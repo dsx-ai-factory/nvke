@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package installmanifest fetches and verifies the bundles selected by a resolved install manifest.
+// Package installmanifest reads a pinned install manifest and fetches and verifies its bundles.
 package installmanifest
 
 import (
@@ -67,6 +67,13 @@ type BundleFetcher struct {
 	// It is empty for a manifest from a registry.
 	ManifestDir string
 }
+
+var (
+	// ErrSignerKeyRequired reports a bundle in a registry when the policy holds no Cosign public key.
+	ErrSignerKeyRequired = errors.New("a signed bundle requires the operator's Cosign public key")
+	// ErrUnsignedLocalBundle reports a local bundle when the policy does not allow one.
+	ErrUnsignedLocalBundle = errors.New("a local archive is unsigned and requires operator opt-in")
+)
 
 // SignerPolicy holds the Cosign public key and the exceptions the operator allows.
 type SignerPolicy struct {
@@ -158,20 +165,17 @@ func (f BundleFetcher) selectBundles(manifest *v1alpha1.InstallManifest) ([]sele
 	return bundles, nil
 }
 
-// resolveLocation resolves the location of bundle to a repository or to a local archive.
+// resolveLocation reads the location of bundle, which the install manifest schema has checked.
 func (f BundleFetcher) resolveLocation(bundle v1alpha1.Bundle) (bundleDescriptor, error) {
 	d := bundleDescriptor{Digest: bundle.Digest, DeploymentTool: DeploymentTool(bundle.DeploymentTool)}
 	repository, inRegistry := strings.CutPrefix(bundle.Location, registryScheme)
-	file, inFile := strings.CutPrefix(bundle.Location, fileScheme)
 	switch {
 	case inRegistry:
 		d.Repository = repository
-	case !inFile:
-		return bundleDescriptor{}, fmt.Errorf("location %q must start with %s or %s", bundle.Location, registryScheme, fileScheme)
 	case f.ManifestDir == "":
 		return bundleDescriptor{}, fmt.Errorf("location %s: an install manifest from a registry requires %s bundle locations", bundle.Location, registryScheme)
 	default:
-		d.LocalArchive = filepath.Join(f.ManifestDir, filepath.FromSlash(file))
+		d.LocalArchive = filepath.Join(f.ManifestDir, filepath.FromSlash(strings.TrimPrefix(bundle.Location, fileScheme)))
 	}
 	return d, nil
 }
@@ -193,7 +197,7 @@ func (f BundleFetcher) checkDescriptor(d bundleDescriptor) error {
 			return fmt.Errorf("local archive path %q must be absolute", d.LocalArchive)
 		}
 		if !f.Policy.AllowUnsignedLocal {
-			return errors.New("a local archive is unsigned and requires operator opt-in")
+			return ErrUnsignedLocalBundle
 		}
 		return nil
 	}
@@ -213,7 +217,7 @@ func (f BundleFetcher) checkDescriptor(d bundleDescriptor) error {
 		return fmt.Errorf("registry host %q must contain a dot or a port", ref.Registry)
 	}
 	if f.Policy.PublicKey == "" {
-		return errors.New("a signed bundle requires the operator's Cosign public key")
+		return ErrSignerKeyRequired
 	}
 	if f.OpenRepository == nil {
 		return errors.New("a signed bundle requires a repository opener")
