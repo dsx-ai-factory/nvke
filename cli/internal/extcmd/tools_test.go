@@ -255,43 +255,51 @@ func TestFailedProgramReturnsItsCommandLineOutputAndCause(t *testing.T) {
 	require.Empty(t, extcmd.OutputOf(errors.New("not a program")))
 }
 
-func TestMethodsInterpretTheOutput(t *testing.T) {
-	answer := func(out string, err error) extcmd.RunFunc {
-		return func(context.Context, string, ...string) (string, error) { return out, err }
-	}
-	ctx := t.Context()
-
-	clusters, err := extcmd.Kind{Run: answer("seed\nsite\n", nil)}.Clusters(ctx)
-	require.NoError(t, err)
-	require.Equal(t, []string{"seed", "site"}, clusters)
-
-	clusters, err = extcmd.Kind{Run: answer("No kind clusters found.\n", errors.New("exit status 1"))}.Clusters(ctx)
-	require.NoError(t, err)
-	require.Empty(t, clusters)
-
-	// kind writes its notices to stderr, and the runner returns stdout and stderr together.
-	clusters, err = extcmd.Kind{Run: answer("using nerdctl due to KIND_EXPERIMENTAL_PROVIDER\nseed\n", nil)}.Clusters(ctx)
-	require.NoError(t, err)
-	require.Equal(t, []string{"seed"}, clusters)
-
-	clusters, err = extcmd.Kind{Run: answer("No kind clusters found.\n", nil)}.Clusters(ctx)
-	require.NoError(t, err)
-	require.Empty(t, clusters)
-
-	_, err = extcmd.Kind{Run: answer("cannot reach containerd\n", errors.New("exit status 1"))}.Clusters(ctx)
-	require.ErrorContains(t, err, "cannot reach containerd")
-
-	present, err := extcmd.Kubectl{Run: answer("secret/credentials\n", nil)}.SecretExists(ctx, "credentials")
-	require.NoError(t, err)
-	require.True(t, present)
-
-	present, err = extcmd.Kubectl{Run: answer("", nil)}.SecretExists(ctx, "credentials")
-	require.NoError(t, err)
-	require.False(t, present)
+func answer(out string, err error) extcmd.RunFunc {
+	return func(context.Context, string, ...string) (string, error) { return out, err }
 }
 
-func TestRunOnHostReturnsOutputOfAFailedProgram(t *testing.T) {
-	out, err := extcmd.RunOnHost(t.Context(), "sh", "-c", "echo failed; exit 2")
-	require.Error(t, err)
-	require.Equal(t, "failed\n", out)
+func TestKindClusters(t *testing.T) {
+	failed := errors.New("exit status 1")
+	for _, tc := range []struct {
+		name    string
+		out     string
+		err     error
+		want    []string
+		wantErr string
+	}{
+		{name: "one name on each line", out: "seed\nsite\n", want: []string{"seed", "site"}},
+		// kind writes its notices to stderr, and the runner returns stdout and stderr together.
+		{name: "notice before the names", out: "using nerdctl due to KIND_EXPERIMENTAL_PROVIDER\nseed\n", want: []string{"seed"}},
+		{name: "no cluster", out: "No kind clusters found.\n"},
+		{name: "no cluster and a failed exit", out: "No kind clusters found.\n", err: failed},
+		{name: "failure", out: "cannot reach containerd\n", err: failed, wantErr: "cannot reach containerd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clusters, err := extcmd.Kind{Run: answer(tc.out, tc.err)}.Clusters(t.Context())
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, clusters)
+		})
+	}
+}
+
+func TestSecretExists(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		out  string
+		want bool
+	}{
+		{name: "kubectl names the secret", out: "secret/credentials\n", want: true},
+		{name: "kubectl prints nothing", out: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			present, err := extcmd.Kubectl{Run: answer(tc.out, nil)}.SecretExists(t.Context(), "credentials")
+			require.NoError(t, err)
+			require.Equal(t, tc.want, present)
+		})
+	}
 }
