@@ -60,7 +60,11 @@ exit "${TEST_EXIT:-0}"
 	var diagnostics bytes.Buffer
 	require.NoError(t, helmfile.Sync(t.Context(), "bundle", "target", &diagnostics))
 	require.Equal(t, "synced\n", diagnostics.String())
-	require.Contains(t, logged.String(), `variables="[HELMFILE_KUBE_CONTEXT HELMFILE_NAMESPACE HELM_KUBEAPISERVER HELM_KUBEASUSER HELM_KUBECONTEXT]"`)
+	// The environment of the test run can hold more HELM_KUBE variables, so check each name on its own.
+	for _, name := range []string{"HELMFILE_KUBE_CONTEXT", "HELMFILE_NAMESPACE", "HELM_KUBEAPISERVER", "HELM_KUBEASUSER", "HELM_KUBECONTEXT"} {
+		require.Contains(t, logged.String(), name)
+	}
+	require.NotContains(t, logged.String(), "HELM_NAMESPACE")
 	require.NotContains(t, logged.String(), "unrelated-target")
 
 	t.Setenv("TEST_EXIT", "9")
