@@ -281,7 +281,10 @@ func (p SignerPolicy) verifySignature(ctx context.Context, tempDir string, d Bun
 	}
 	host, _, _ := strings.Cut(d.Repository, "/")
 	subject := d.Repository + "@" + d.Digest
-	cmd.ArgsIf(slices.Contains(p.PlainHTTP, host), "--allow-http-registry").Args(subject).StderrTo(diagnostics)
+	if slices.Contains(p.PlainHTTP, host) {
+		cmd.Args("--allow-http-registry")
+	}
+	cmd.Args(subject).StderrTo(diagnostics)
 	if err := cmd.Run(ctx); err != nil {
 		return fmt.Errorf("verify signature for %s: %w", subject, err)
 	}

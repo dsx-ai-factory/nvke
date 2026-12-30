@@ -79,8 +79,7 @@ func TestCommandArguments(t *testing.T) {
 	first := []string{"-c", `echo "$@"`, "sh"}
 	out, err := extcmd.New("sh", first...).
 		Args("always").
-		ArgsIf(false, "skipped").
-		ArgsIf(true, "added", "twice").
+		Args("added", "twice").
 		CombinedOutput(t.Context())
 
 	require.NoError(t, err)

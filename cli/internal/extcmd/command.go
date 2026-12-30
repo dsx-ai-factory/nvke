@@ -45,14 +45,6 @@ func (c *Command) Args(args ...string) *Command {
 	return c
 }
 
-// ArgsIf appends arguments when condition holds.
-func (c *Command) ArgsIf(condition bool, args ...string) *Command {
-	if condition {
-		c.args = append(c.args, args...)
-	}
-	return c
-}
-
 // Dir sets the working directory.
 func (c *Command) Dir(dir string) *Command {
 	c.dir = dir
