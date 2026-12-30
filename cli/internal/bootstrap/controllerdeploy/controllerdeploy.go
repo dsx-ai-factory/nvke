@@ -1002,6 +1002,10 @@ func (e *Engine) WaitReady(ctx context.Context, kubeconfigPath string, timeout t
 	for {
 		out, err := e.kubectl(kubeconfigPath).GetRaw(ctx, proxyPath)
 		lastOut, lastErr = out, err
+		if err != nil {
+			// The message reports the cause and the response of kubectl apart.
+			lastOut, lastErr = extcmd.OutputOf(err), errors.Unwrap(err)
+		}
 		if err == nil {
 			var resp readyzResponse
 			if jsonErr := json.Unmarshal([]byte(out), &resp); jsonErr == nil && resp.Status == "ok" {

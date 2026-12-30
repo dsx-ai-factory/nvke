@@ -768,8 +768,8 @@ func TestWaitReady_TimesOutWithLastResponseInError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected WaitReady to time out")
 	}
-	if !strings.Contains(err.Error(), "connection refused") {
-		t.Errorf("error %q does not include the last observed response", err)
+	if !strings.Contains(err.Error(), `last error=exit status 1 last response="{\"status\":\"unavailable\"`) {
+		t.Errorf("error %q does not include the last error and the last observed response", err)
 	}
 }
 
