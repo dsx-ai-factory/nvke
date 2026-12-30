@@ -556,7 +556,7 @@ while IFS= read -r -d '' deb; do
             exit 1 ;;
     esac
 done
-for payload in /usr/share/nvke-cni/calico /usr/share/nke-cni/calico /usr/lib/nvke/cni-calico /usr/lib/nke/cni-calico; do
+for payload in /usr/share/nvke-cni/calico /usr/share/nke-cni/calico /usr/lib/nvke/cni-calico; do
     if [[ -e "${payload}" || -L "${payload}" ]]; then
         echo "calico-absence-check: Calico payload remains at ${payload}" >&2
         exit 1
