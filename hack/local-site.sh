@@ -56,13 +56,11 @@ SPIRE_VIP="${NVKECTL_E2E_SPIRE_SERVER_ADDRESS:-172.26.0.2}"
 KIND_NETWORK_SUBNET="10.26.0.0/16"
 ARCH="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"
 EXAMPLES="${REPO}/deploy/examples/local-site"
-# The controller image and the profile content image, built from this
-# checkout and staged into the node's containerd under names no registry
-# serves: the chart pulls with IfNotPresent, so the node resolves them from
-# its own store, and the stack config names them. The other images and the
+# The controller image, built from this checkout and staged into the node's
+# containerd under a name no registry serves. The chart uses IfNotPresent,
+# so the node resolves it from its own store; the stack config names it. The other images and the
 # charts come from the public registries and repositories deploy/nico pins.
 CONTROLLER_IMAGE="nvke.local/nke-controller:local"
-PROFILES_IMAGE="nvke.local/controller-profiles:local"
 # The image `make -C cli images` builds for the bootstrap's seed cluster; the
 # site's controller is the same build under the name above.
 BOOTSTRAP_CONTROLLER_IMAGE="${NVKECTL_NVKE_CONTROLLER_IMAGE:-nke-controller:latest}"
@@ -309,28 +307,22 @@ restart_controller() {
     die "the controller did not come up on the restaged images (kubectl -n nvke-controller get pods); run setup again to restart it"
 }
 
-# stage_images stages the two images into the node, and again whenever the
+# stage_images stages the controller image into the node, and again whenever the
 # build changed: the staged ids are recorded in the workspace and compared
 # with the local images. A restage restarts an installed controller, so a
 # setup after a `git pull` runs the new build.
 stage_images() {
   log "tagging the controller image ${CONTROLLER_IMAGE}"
   nerdctl tag "${BOOTSTRAP_CONTROLLER_IMAGE}" "${CONTROLLER_IMAGE}"
-  log "building the profile content image ${PROFILES_IMAGE} from controller/test/fixtures"
-  nerdctl build --platform "linux/${ARCH}" -t "${PROFILES_IMAGE}" -f "${REPO}/controller/test/fixtures/Dockerfile" "${REPO}/controller/test/fixtures" >/dev/null 2>&1 ||
-    nerdctl build --platform "linux/${ARCH}" -t "${PROFILES_IMAGE}" -f "${REPO}/controller/test/fixtures/Dockerfile" "${REPO}/controller/test/fixtures"
   local ids staged="${WORKSPACE}/.staged-images"
-  ids="$(nerdctl image inspect --format '{{.Id}}' "${CONTROLLER_IMAGE}" "${PROFILES_IMAGE}")"
-  if [[ -f "${staged}" && "$(cat "${staged}")" == "${ids}" ]] && node_has_image "${CONTROLLER_IMAGE}" && node_has_image "${PROFILES_IMAGE}"; then
-    log "the controller and profile images are in the node's containerd"
+  ids="$(nerdctl image inspect --format '{{.Id}}' "${CONTROLLER_IMAGE}")"
+  if [[ -f "${staged}" && "$(cat "${staged}")" == "${ids}" ]] && node_has_image "${CONTROLLER_IMAGE}"; then
+    log "the controller image is in the node's containerd"
     return
   fi
-  local image
-  for image in "${CONTROLLER_IMAGE}" "${PROFILES_IMAGE}"; do
-    log "staging ${image} into the node's containerd"
-    nerdctl save "${image}" | node_ctr images import - >/dev/null
-    node_has_image "${image}" || die "${image} is not in the node's containerd after the import"
-  done
+  log "staging ${CONTROLLER_IMAGE} into the node's containerd"
+  nerdctl save "${CONTROLLER_IMAGE}" | node_ctr images import - >/dev/null
+  node_has_image "${CONTROLLER_IMAGE}" || die "${CONTROLLER_IMAGE} is not in the node's containerd after the import"
   # Recorded only after the restart: a setup it stops leaves them unrecorded,
   # and the next one stages and restarts again.
   restart_controller
@@ -346,7 +338,7 @@ network_cidr() {
 }
 
 write_inputs() {
-  sed -e "s|REPLACE_CONTROLLER_IMAGE|${CONTROLLER_IMAGE}|" -e "s|REPLACE_PROFILES_IMAGE|${PROFILES_IMAGE}|" "${EXAMPLES}/stack-config.json" >"${WORKSPACE}/stack-config.json"
+  sed -e "s|REPLACE_CONTROLLER_IMAGE|${CONTROLLER_IMAGE}|" "${EXAMPLES}/stack-config.json" >"${WORKSPACE}/stack-config.json"
   local kind
   for kind in machineimage clusterrelease nodepoolrelease; do
     cp "${EXAMPLES}/releases/${kind}-${ARCH}.yaml" "${WORKSPACE}/releases/${kind}.yaml"
@@ -512,8 +504,8 @@ deploy/nvke-deploy-local.sh install, the NetworkPolicy, nvkectl config set-site
 --url http://${NODE_IP}:30080, the releases, a tenant cluster.
 The workspace holds:
   hosts.csv, spire-ca.crt, spire-ca.key   the node, as a data center hands it over
-  stack-config.json                       nico-sim's NICo API and the two images built from this checkout,
-                                          which are in the node's containerd
+  stack-config.json                       nico-sim's NICo API and the controller image built from this checkout,
+                                          which is in the node's containerd
   nvke-api-clients.yaml                   the networks admitted to the NVKE API
   releases/, tenant.yaml                  the release set and a tenant request for ${ARCH}
   env.sh                                  the environment of the flow: the input paths, the credentials
@@ -527,7 +519,7 @@ status() {
   nerdctl inspect "${NODE}" --format '{{.State.Running}}' 2>/dev/null | grep -qx true && running=true
   printf 'workspace:   %s\n' "${WORKSPACE}"
   printf 'node:        %s\n' "$([[ "${running}" == true ]] && echo "${NODE} running" || echo "down")"
-  printf 'images:      %s\n' "$([[ "${running}" == true ]] && node_has_image "${CONTROLLER_IMAGE}" && node_has_image "${PROFILES_IMAGE}" && echo "staged in the node" || echo "not staged")"
+  printf 'images:      %s\n' "$([[ "${running}" == true ]] && node_has_image "${CONTROLLER_IMAGE}" && echo "staged in the node" || echo "not staged")"
   if [[ -f "${KUBECONFIG_FILE}" ]] && kubectl --kubeconfig "${KUBECONFIG_FILE}" get nodes >/dev/null 2>&1; then
     printf 'management:  up (%s)\n' "${KUBECONFIG_FILE}"
     printf 'stack:       %s\n' "$(kubectl --kubeconfig "${KUBECONFIG_FILE}" -n nvke-controller get deployment nvke-controller -o jsonpath='{.status.readyReplicas}' 2>/dev/null | grep -q '^[1-9]' && echo up || echo "not installed")"

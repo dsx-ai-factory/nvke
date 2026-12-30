@@ -10,8 +10,7 @@
 # image.
 #
 # Stages:
-#   1. Images: the CAPD node image nico-sim creates its nodes from, and a
-#      controller profiles image built from the in-repo fixture tree.
+#   1. Images: the CAPD node image nico-sim creates its nodes from.
 #   2. nico-sim, run as a host process with the container backend pointed at
 #      nerdctl, on a node network this script creates.
 #   3. `bootstrap site` with a nico site spec, run in the background. As soon as
@@ -33,10 +32,6 @@
 #   - infra.nico.releases: the MachineImage and ClusterRelease the controller
 #     resolves infra.nico.controlPlane.release from, copied from the in-repo
 #     fixtures. `bootstrap site` applies them before it creates the cluster.
-# One thing it does not supply, which this script hands it through an env hook:
-#   - NVKECTL_NVKE_CONTROLLER_PROFILES_IMAGE: an OCI image reference whose /profiles
-#     tree supplies legacy catalog files for the profile-label backfill. Without
-#     it the controller deploys with an empty profiles directory.
 #
 # Beyond building the cluster the lane checks what the bootstrap promises around
 # it: the binary refuses a bad token file, an http endpoint without the opt-in
@@ -58,8 +53,8 @@ CLI_DIR="$(dirname "$(dirname "${SCRIPT_DIR}")")"
 REPO_ROOT="$(dirname "${CLI_DIR}")"
 NVKECTL="${NVKECTL:-${CLI_DIR}/bin/nvkectl}"
 NICO_SIM_DIR="${REPO_ROOT}/controller/nico-sim"
-PROFILES_FIXTURE_DIR="${REPO_ROOT}/controller/test/fixtures"
-RELEASES_FIXTURE_DIR="${PROFILES_FIXTURE_DIR}/releases"
+FIXTURES_DIR="${REPO_ROOT}/controller/test/fixtures"
+RELEASES_FIXTURE_DIR="${FIXTURES_DIR}/releases"
 
 E2E_CLUSTER_NAME="nvke-e2e-nico"
 BOOTSTRAP_KIND_CLUSTER="${NVKECTL_BOOTSTRAP_CLUSTER_NAME:-nvkectl-bootstrap}"
@@ -85,7 +80,6 @@ SIM_BIN="${CLI_DIR}/.local/nico-sim"
 SIM_STATE_DIR="$(mktemp -d)"
 SIM_LOG="${SIM_STATE_DIR}/nico-sim.log"
 NODE_IMAGE="${CAPD_KINDEST_NODE_IMAGE:-cwe-capd-kindest-node:local}"
-PROFILES_IMAGE="${NVKECTL_E2E_PROFILES_IMAGE:-cwe-profiles:nvkectl-e2e}"
 # nico-sim's managed-container label, which is how teardown finds what it made.
 SIM_LABEL="nvidia.com/nico-containers.managed=true"
 
@@ -302,14 +296,7 @@ nerdctl image inspect "${NODE_IMAGE}" >/dev/null 2>&1 || fail "node image ${NODE
 
 # shellcheck disable=SC1091
 source "${REPO_ROOT}/controller/hack/backend-e2e-lib.sh"
-mapfile -t mirror_args < <(dockerhub_build_args "${PROFILES_FIXTURE_DIR}/Dockerfile")
-log "building the CWE profiles image ${PROFILES_IMAGE} from ${PROFILES_FIXTURE_DIR}"
-nerdctl build --file "${PROFILES_FIXTURE_DIR}/Dockerfile" --tag "${PROFILES_IMAGE}" \
-  "${mirror_args[@]}" "${PROFILES_FIXTURE_DIR}" >/dev/null
-# nvkectl loads it into the Kind cluster from here, so it must be a tag other
-# than latest: the chart sets no pull policy on it.
-export NVKECTL_NVKE_CONTROLLER_PROFILES_IMAGE="${PROFILES_IMAGE}"
-log "PASS: the node and profiles images are in containerd"
+log "PASS: the node image is in containerd"
 
 # ── Stage 2: nico-sim ──────────────────────────────────────────────────────
 
@@ -507,7 +494,7 @@ STACK_CONFIG_FILE="${SIM_STATE_DIR}/stack-config.json"
 cat >"${STACK_CONFIG_FILE}" <<EOF
 {
   "nico": {"endpoint": "http://${GATEWAY}:${SIM_PORT}", "orgID": "${NICO_ORG_ID}", "apiName": "forge"},
-  "images": {"controller": "registry.example.com/nvke/controller:e2e", "profiles": "registry.example.com/nvke/profiles:e2e"},
+  "images": {"controller": "registry.example.com/nvke/controller:e2e"},
   "mirror": ""
 }
 EOF
@@ -546,7 +533,7 @@ fi
 
 log "running: nvkectl bootstrap site -f ${RENDERED_SITESPEC} --keep-bootstrap-cluster --timeout 25m" \
   "via the e2e_bootstrap TestE2E_ tests" \
-  "(NVKECTL_NVKE_CONTROLLER_IMAGE=${NVKECTL_NVKE_CONTROLLER_IMAGE}, NVKECTL_NVKE_CONTROLLER_PROFILES_IMAGE=${NVKECTL_NVKE_CONTROLLER_PROFILES_IMAGE})"
+  "(NVKECTL_NVKE_CONTROLLER_IMAGE=${NVKECTL_NVKE_CONTROLLER_IMAGE})"
 defer teardown_bootstrap_cluster
 # The command is run by TestE2E_BootstrapSite rather than invoked here, so that
 # starting it, giving it a process group and reaping that group are stated once

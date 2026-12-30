@@ -6,7 +6,7 @@
 #
 # The release is a nvkr.dev/release-description/v1 file filled from three OCI
 # layouts this script makes: the controller image built from this checkout,
-# the profiles fixture image, and the CAPNICo image copied from its public
+# and the CAPNICo image copied from its public
 # registry. The
 # layouts sit under a directory shaped like a completed NVKR Run, so
 # `nvkectl render deploy-path --nvkr-run-dir` reads them in place. The
@@ -70,9 +70,8 @@ mkdir -p "${WORK}"
 [[ -z "$(ls -A "${WORK}")" ]] || die "WORK ${WORK} is not empty; name an empty directory or let this script create one"
 mkdir -p "${RUN}/packages" "${WORK}/site"
 
-# 1. The release: three layouts and the description that names them.
+# 1. The release: two layouts and the description that names them.
 build_layout cwe "${REPO}/controller/Dockerfile" "${REPO}"
-build_layout controller-profiles "${REPO}/controller/test/fixtures/Dockerfile" "${REPO}/controller/test/fixtures"
 capnico_image="$(awk '$1 == "image:" { print $2 }' "${REPO}/deploy/nico/capnico/release.yaml")"
 [[ -n "${capnico_image}" ]] || die "deploy/nico/capnico/release.yaml names no image"
 log "copying ${capnico_image} into an OCI layout"
@@ -81,11 +80,10 @@ oras cp --platform linux/amd64 --to-oci-layout "${capnico_image}" "${RUN}/packag
 # kind node needs.
 docker builder prune -af >/dev/null 2>&1 || true
 cwe_digest="$(layout_digest "${RUN}/packages/cwe")"
-profiles_digest="$(layout_digest "${RUN}/packages/controller-profiles")"
 capnico_digest="$(layout_digest "${RUN}/packages/capnico-controller")"
-sed -e "s|@CWE_DIGEST@|${cwe_digest}|g" -e "s|@PROFILES_DIGEST@|${profiles_digest}|g" \
+sed -e "s|@CWE_DIGEST@|${cwe_digest}|g" \
   -e "s|@CAPNICO_DIGEST@|${capnico_digest}|g" "${HERE}/release.json.tmpl" >"${WORK}/release.json"
-log "release: cwe ${cwe_digest}, controller-profiles ${profiles_digest}, capnico-controller ${capnico_digest}"
+log "release: cwe ${cwe_digest}, capnico-controller ${capnico_digest}"
 
 # 2. The kind node. Images from Docker Hub go through a mirror when one is
 # named, as the other kind lanes do.
@@ -172,7 +170,7 @@ bash "${REPO}/controller/hack/apply-capi-spiffe-exec-auth.sh" --kubeconfig "${KU
 # 6. Assert: the images are in containerd under the release's names, every
 # pod is Ready, and the controller and CAPNICo run the release digests.
 log "checking the result"
-for ref in "nvkr.local/nvke/cwe@${cwe_digest}" "nvkr.local/nvke/controller-profiles@${profiles_digest}" "nvkr.local/nvke/capnico-controller@${capnico_digest}"; do
+for ref in "nvkr.local/nvke/cwe@${cwe_digest}" "nvkr.local/nvke/capnico-controller@${capnico_digest}"; do
   docker exec -i "${node}" ctr -n k8s.io images ls -q "name==${ref}" | grep -qx "${ref}" || die "containerd lacks ${ref}"
 done
 # The stack's workloads first, for a named failure; then every pod in the
@@ -196,7 +194,6 @@ done
 controller_ids="$(kubectl -n nvke-controller get pods -l app.kubernetes.io/name=nvke-controller \
   -o jsonpath='{range .items[*]}{range .status.initContainerStatuses[*]}{.imageID}{"\n"}{end}{range .status.containerStatuses[*]}{.imageID}{"\n"}{end}{end}')"
 grep -q "${cwe_digest}" <<<"${controller_ids}" || die "the controller does not run the release's cwe digest: ${controller_ids}"
-grep -q "${profiles_digest}" <<<"${controller_ids}" || die "the controller does not materialise the release's profiles digest: ${controller_ids}"
 capnico_ids="$(kubectl -n capnico-system get pods -o jsonpath='{range .items[*]}{range .status.containerStatuses[*]}{.imageID}{"\n"}{end}{end}')"
 grep -q "${capnico_digest}" <<<"${capnico_ids}" || die "CAPNICo does not run the release's digest: ${capnico_ids}"
 log "PASS: the stack runs the release's digests on ${CLUSTER}"

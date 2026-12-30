@@ -240,8 +240,6 @@ type Stack struct {
 	Assets DeployAssets
 
 	Controller Image
-	Profiles   Image
-
 	// Provider is how the installed Cluster API provider reaches its
 	// infrastructure. Required: a stack with no way to create machines
 	// deploys and then cannot do its job.
@@ -474,9 +472,6 @@ func (d Stack) validate() error {
 	if !d.Controller.valid() {
 		problems = append(problems, "controller image needs a repository and a tag")
 	}
-	if !d.Profiles.valid() {
-		problems = append(problems, "profiles image needs a repository and a tag")
-	}
 	if d.Assets.Dir == "" {
 		problems = append(problems, "no assets")
 	} else if _, err := os.Stat(d.Assets.Dir); err != nil {
@@ -578,7 +573,6 @@ func (d Stack) render(t DeployTarget, spireOverlay []byte) (map[string][]byte, e
 		"nvkeOIDCAuth": map[string]any{"discoveryURL": fmt.Sprintf("https://%s:%d/.well-known/openid-configuration", vip, oidcPort)},
 		"spiffe":       map[string]any{"trustDomain": t.TrustDomain, "spire": map[string]any{"serverAddress": vip}},
 		"nodeAgent":    map[string]any{"spireAttestationMethod": "tpm"},
-		"profiles":     map[string]any{"image": map[string]any{"repository": d.Profiles.Repository, "tag": d.Profiles.Tag}},
 		"env":          env,
 	}
 	if len(d.NodeMetadataAllowlistedLabelKeys) > 0 {

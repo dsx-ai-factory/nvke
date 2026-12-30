@@ -134,7 +134,7 @@ image="${images[0]}"
 # ─────────────────────────────────────────────────────────────────────────────
 step "2. Write local configuration (gitignored)" \
   "controller/.env.tilt      NVKE controller settings; generated with random passwords if missing" \
-  "controller/.local/fixtures  the test profiles and releases, with the arm64 release's" \
+  "controller/.local/fixtures  the test releases, with the arm64 release's" \
   "                          image-url pointed at the image from step 1" \
   "controller/tilt_config.json  CAPI core + NICo providers, VM tenants only" \
   "controller/tilt.d/mac-vm-dev.tilt  stops two Tilt rebuild loops seen on macOS"
@@ -148,13 +148,11 @@ if [[ ! -f .env.tilt ]]; then
   done
   note "created .env.tilt"
 fi
-# The Tilt controller image bakes profiles from NVKE_CONTROLLER_PROFILES_DIR,
-# whose parent must hold the fixture Dockerfile and runbooks too. Tilt applies
-# the releases from the same parent's releases/ directory.
-set_env_line NVKE_CONTROLLER_PROFILES_DIR .local/fixtures/profiles
+# Stage release manifests separately so their MachineImages can use the local image.
+set_env_line NVKE_CONTROLLER_RELEASES_DIR .local/fixtures/releases
 
 rm -rf .local/fixtures && mkdir -p .local/fixtures
-cp -R test/fixtures/Dockerfile test/fixtures/runbooks test/fixtures/profiles test/fixtures/releases .local/fixtures/
+cp -R test/fixtures/releases .local/fixtures/
 # The release's MachineImage names its image in the iPXE script's indented
 # "set image-url" line; nico-sim copies a local path straight into its cache.
 machine_image=".local/fixtures/releases/${RELEASE}-machineimage.yaml"

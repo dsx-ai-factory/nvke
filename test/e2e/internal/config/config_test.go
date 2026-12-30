@@ -100,12 +100,9 @@ func TestRunnerTakesTheTeleportIdentityFile(t *testing.T) {
 }
 
 func TestDefaultsNeedNoSiteBlock(t *testing.T) {
-	cfg, err := Load(filepath.Join(t.TempDir(), "absent.yaml"))
+	_, err := Load(filepath.Join(t.TempDir(), "absent.yaml"))
 	if err != nil {
 		t.Fatalf("defaults do not validate: %v", err)
-	}
-	if got := cfg.Site.Images.Profiles.Archive; got != DefaultSiteInputs+"/profiles.tar" {
-		t.Errorf("profiles archive = %q, want the site-inputs default", got)
 	}
 }
 

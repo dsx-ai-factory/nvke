@@ -31,7 +31,6 @@ The install reads the site spec, a stack config file for what only the managemen
    | `nico.endpoint` | The NICo API base URL, `http` or `https`, with no user or password. |
    | `nico.orgID` | Your NICo organization ID. |
    | `nico.apiName` | The API name in the NICo API path, such as `forge`. |
-   | `images.profiles` | The profile content image reference, with a tag or digest. Without a release description, set it to the name you stage in [Stage the controller images](#stage-the-controller-images-on-the-management-nodes). With one, leave it empty to use the release's `controller-profiles` artifact. |
    | `images.controller` | The controller image reference, with a tag or digest. Without a release description, set it to the name you stage; the image the deploy path pins otherwise is in a registry the nodes cannot pull from without a credential. With a release, leave it empty to use the release's image. |
    | `mirror` | Optional. A registry to pull external images from instead of their upstream registries, as `host[:port][/prefix]`. |
 
@@ -65,7 +64,7 @@ The install reads the site spec, a stack config file for what only the managemen
 
 ## Stage the controller images on the management nodes
 
-Without a release description, the controller item runs two images that no registry serves without a credential: the NVKE controller and a profile content image. The deploy path installs them with `imagePullPolicy: IfNotPresent` and no pull secret, so they must already be in every management node's containerd, in the `k8s.io` namespace the kubelet reads. The bootstrap loaded the controller image only into its temporary seed cluster, which it deleted. Skip this section if you install from a release: the nodes then pull both images by digest from the registries the release names.
+Without a release description, stage the NVKE controller image on every management node. The deploy path installs it with `imagePullPolicy: IfNotPresent` and no pull secret, so it must already be in each node's containerd, in the `k8s.io` namespace the kubelet reads. The bootstrap loaded the controller image only into its temporary seed cluster, which it deleted. Skip this section if you install from a release: the nodes then pull the controller image by digest from the registry the release names.
 
 `<ARCH>` below is the nodes' CPU architecture, `amd64` or `arm64`. The controller image you tag must be built for it.
 
@@ -75,36 +74,29 @@ Without a release description, the controller item runs two images that no regis
    nerdctl tag <CONTROLLER_IMAGE> nvke.local/nke-controller:site
    ```
 
-2. Build the profile content image. The example profiles in `controller/profiles/example` are a starting point; [controller/profiles/README.md](https://github.com/dsx-ai-factory/nvke/blob/main/controller/profiles/README.md) describes how to build an image from your own profiles.
+2. Import the controller image into every management node's containerd. Run the command once for each node. `<NODE_USER>` is the account on the node that can run `sudo`, and `<NODE_ADDRESS>` is the node's IP address. The controller pod can run on any node, so do not skip one.
 
    ```bash
-   nerdctl build --platform linux/<ARCH> -t nvke.local/controller-profiles:site -f controller/profiles/example/Dockerfile controller/profiles/example
+   nerdctl save --platform linux/<ARCH> nvke.local/nke-controller:site | ssh <NODE_USER>@<NODE_ADDRESS> sudo ctr -n k8s.io images import -
    ```
 
-3. Import both images into every management node's containerd. Run the command once for each node. `<NODE_USER>` is the account on the node that can run `sudo`, and `<NODE_ADDRESS>` is the node's IP address. The controller pod can run on any node, so do not skip one.
-
-   ```bash
-   nerdctl save --platform linux/<ARCH> nvke.local/nke-controller:site nvke.local/controller-profiles:site | ssh <NODE_USER>@<NODE_ADDRESS> sudo ctr -n k8s.io images import -
-   ```
-
-4. Check that each node lists both images.
+3. Check that each node lists the controller image.
 
    ```bash
    ssh <NODE_USER>@<NODE_ADDRESS> sudo ctr -n k8s.io images ls -q | grep nvke.local/
    ```
 
-   The output names `nvke.local/nke-controller:site` and `nvke.local/controller-profiles:site`. Use namespace `k8s.io`: an image imported into another containerd namespace is invisible to the kubelet, which reports it as an image pull failure.
+   The output names `nvke.local/nke-controller:site`. Use namespace `k8s.io`: an image imported into another containerd namespace is invisible to the kubelet, which reports it as an image pull failure.
 
-5. Name the two images in `../stack-config.json`.
+4. Set `images.controller` in `../stack-config.json`.
 
    ```json
    "images": {
-     "controller": "nvke.local/nke-controller:site",
-     "profiles": "nvke.local/controller-profiles:site"
+     "controller": "nvke.local/nke-controller:site"
    }
    ```
 
-   The names have no registry host: the nodes never pull them. Keep a tag other than `latest`, which Kubernetes pulls on every start. To run a new build later, import it on every node under a new tag, name the new tag here and run the install again.
+   The name has no registry host: the nodes never pull it. Keep a tag other than `latest`, which Kubernetes pulls on every start. To run a new build later, import it on every node under a new tag, name the new tag here and run the install again.
 
 ## Check the site
 
@@ -116,7 +108,7 @@ Without a release description, the controller item runs two images that no regis
 
    Add `--release ../release.json` if you install from a release. `<CLUSTER_NAME>` is the management cluster's name.
 
-   The check changes nothing. It prints one line for each finding, `PASS`, `WARN`, `SKIP` or `FAIL`, and every `FAIL` names its fix. It covers the tools and their versions, the checkout, Cluster API, the site spec, the stack config and credentials, the release, the cluster's nodes, taint and default StorageClass, outbound access and free disk. It does not look inside the nodes' containerd, so it cannot tell whether the controller images are staged.
+   The check changes nothing. It prints one line for each finding, `PASS`, `WARN`, `SKIP` or `FAIL`, and every `FAIL` names its fix. It covers the tools and their versions, the checkout, Cluster API, the site spec, the stack config and credentials, the release, the cluster's nodes, taint and default StorageClass, outbound access and free disk. It does not look inside the nodes' containerd, so it cannot tell whether the controller image is staged.
 
 2. Fix each `FAIL` and run the check again until none remain. When everything passes, the check prints the commands that remain, with your paths.
 
@@ -217,7 +209,7 @@ The controller chart admits the NVKE API only from pods in the management cluste
 
 ## Run the install again
 
-Changing a management plane setting later, such as API authentication, telemetry or the controller image, means running the same `deploy/nvke-deploy.sh install` command again. Each item is upgraded in place. To change the controller or profile image, stage the new build on every node under a new tag first, as in [Stage the controller images](#stage-the-controller-images-on-the-management-nodes), then name the new tag in the stack config.
+Changing a management plane setting later, such as API authentication, telemetry or the controller image, means running the same `deploy/nvke-deploy.sh install` command again. Each item is upgraded in place. To change the controller image, stage the new build on every node under a new tag first, as in [Stage the controller images](#stage-the-controller-images-on-the-management-nodes), then name the new tag in the stack config.
 
 - Keep the trust domain the nodes carry. Run `nvkectl inspect sitespec ../sitespec.yaml` and read `SITE_TRUST_DOMAIN`. If it differs from the nodes' trust domain, set `spire.trustDomain` in the site spec to the nodes' value before you install, or the nodes fail attestation. A site spec without `spire.trustDomain` uses `<clusterName>.nvke.local`, and `NVKECTL_SPIFFE_TRUST_DOMAIN` overrides the site spec.
 - Export the same `NVKECTL_*` values, including the same `NVKECTL_DATABASE_PASSWORD`.

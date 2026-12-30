@@ -184,7 +184,7 @@ export KUBECACHEDIR="${KUBECONFIG_DIR}/cache"
 
 # Stage 6, the self-adoption.
 NICO_SIM_DIR="${REPO_ROOT}/controller/nico-sim"
-PROFILES_FIXTURE_DIR="${REPO_ROOT}/controller/test/fixtures"
+FIXTURES_DIR="${REPO_ROOT}/controller/test/fixtures"
 SIM_PORT="${NVKECTL_E2E_NICO_SIM_PORT:-18080}"
 SIM_BIN="${CLI_DIR}/.local/nico-sim"
 SIM_STATE_DIR="$(mktemp -d)"
@@ -193,7 +193,6 @@ SIM_LOG="${SIM_STATE_DIR}/nico-sim.log"
 SIM_LABEL="nvidia.com/nico-containers.managed=true"
 # nico-sim's workers run the image the fake nodes are built from.
 SIM_NODE_IMAGE="${NVKECTL_E2E_BASE_IMAGE:-cwe-capd-kindest-node:local}"
-PROFILES_IMAGE="${NVKECTL_E2E_PROFILES_IMAGE:-cwe-profiles:nvkectl-e2e}"
 # nico-sim's seeded org. TestE2E_SelfAdopt names the same org and the seeded
 # site, VPC and subnet, so change them together.
 NICO_ORG_ID="novxwn552ssc"
@@ -1441,11 +1440,6 @@ if [ "${SELF_ADOPT}" = 1 ]; then
       "${KNOWN_SECRETS_FILE}" >"${KNOWN_SECRETS_FILE}.new" && mv "${KNOWN_SECRETS_FILE}.new" "${KNOWN_SECRETS_FILE}"
   ) || fail "could not add the stack install's credentials to ${KNOWN_SECRETS_FILE}"
 
-  log "building the CWE profiles image ${PROFILES_IMAGE} from ${PROFILES_FIXTURE_DIR}"
-  mapfile -t profiles_mirror_args < <(dockerhub_build_args "${PROFILES_FIXTURE_DIR}/Dockerfile")
-  nerdctl build --file "${PROFILES_FIXTURE_DIR}/Dockerfile" --tag "${PROFILES_IMAGE}" \
-    "${profiles_mirror_args[@]}" "${PROFILES_FIXTURE_DIR}" >/dev/null || fail "could not build ${PROFILES_IMAGE}"
-
   log "building nico-sim"
   mkdir -p "$(dirname "${SIM_BIN}")"
   (cd "${NICO_SIM_DIR}" && CGO_ENABLED=1 "${GO}" build -o "${SIM_BIN}" ./cmd/nico-sim) || fail "could not build nico-sim"
@@ -1494,18 +1488,18 @@ if [ "${SELF_ADOPT}" = 1 ]; then
   # built here and in no registry, so each node gets them imported. The tags
   # name no registry, and the chart pulls only when the image is missing.
   site_images_archive="${SIM_STATE_DIR}/site-images.tar"
-  nerdctl save --output "${site_images_archive}" "${NVKECTL_NVKE_CONTROLLER_IMAGE}" "${PROFILES_IMAGE}" ||
-    fail "could not save the controller and profiles images"
+  nerdctl save --output "${site_images_archive}" "${NVKECTL_NVKE_CONTROLLER_IMAGE}" ||
+    fail "could not save the controller image"
   for ((i = 1; i <= NODE_COUNT; i++)); do
     node="nvkectl-e2e-${NODE_PREFIX}${i}"
     # nerdctl cp, not exec -i: exec truncates a large stdin.
     if ! nerdctl cp "${site_images_archive}" "${node}:/site-images.tar" ||
       ! nerdctl exec "${node}" ctr -n k8s.io images import /site-images.tar >/dev/null; then
-      fail "could not import the controller and profiles images into ${node}"
+      fail "could not import the controller image into ${node}"
     fi
     nerdctl exec "${node}" rm -f /site-images.tar || true
   done
-  log "imported the controller and profiles images into ${NODE_COUNT} node(s)"
+  log "imported the controller image into ${NODE_COUNT} node(s)"
 
   log "installing Cluster API on the site"
   capi_version="$(make -C "${REPO_ROOT}" --no-print-directory print-CAPI_VERSION)"
@@ -1522,7 +1516,7 @@ if [ "${SELF_ADOPT}" = 1 ]; then
   cat >"${SITE_STACK_CONFIG}" <<EOF
 {
   "nico": {"endpoint": "http://${GATEWAY}:${SIM_PORT}", "orgID": "${NICO_ORG_ID}", "apiName": "forge"},
-  "images": {"controller": "${NVKECTL_NVKE_CONTROLLER_IMAGE}", "profiles": "${PROFILES_IMAGE}"},
+  "images": {"controller": "${NVKECTL_NVKE_CONTROLLER_IMAGE}"},
   "mirror": ""
 }
 EOF
@@ -1541,7 +1535,7 @@ EOF
     kubectl --kubeconfig "${TENANT_KUBECONFIG}" apply -f - || fail "could not admit the host to the site's API"
   for kind in machineimage clusterrelease; do
     kubectl --kubeconfig "${TENANT_KUBECONFIG}" apply \
-      -f "${PROFILES_FIXTURE_DIR}/releases/${WORKER_OS_PROFILE}-${kind}.yaml" ||
+      -f "${FIXTURES_DIR}/releases/${WORKER_OS_PROFILE}-${kind}.yaml" ||
       fail "could not apply the ${WORKER_OS_PROFILE} ${kind} to the site"
   done
   log "PASS: the NVKE stack is installed on the site"

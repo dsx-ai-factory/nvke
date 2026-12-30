@@ -53,7 +53,7 @@ func TestItemsAndReleases(t *testing.T) {
 	if controller.Chart.Name != "nvke-controller" || controller.Chart.Path == "" || controller.Release.Namespace != "nvke-controller" {
 		t.Errorf("controller: %+v", controller.Chart)
 	}
-	if controller.Chart.Artifact != "controller-chart" || controller.Chart.ImageArtifact != "cwe" || controller.Chart.ProfilesArtifact != "controller-profiles" {
+	if controller.Chart.Artifact != "controller-chart" || controller.Chart.ImageArtifact != "cwe" {
 		t.Errorf("controller bindings: %+v", controller.Chart)
 	}
 	capnico, err := ReadRelease(filepath.Join(nico, "capnico"))
@@ -179,8 +179,6 @@ func filledInputs(t *testing.T, withCA bool, extra map[string]string) (*sitespec
 	if err != nil {
 		t.Fatalf("load stack config: %v\n%s", err, stackBody)
 	}
-	// deploy/nico enables profiles.image without a pin, so the config names it.
-	stack.Images.Profiles = "ghcr.io/example/controller-profiles:v1"
 	return site, stack
 }
 
@@ -301,9 +299,6 @@ func TestRender_FromSiteSpec(t *testing.T) {
 	// No values file carries a credential: every chart names the Secret.
 	if dig(ctl, "secrets", "dbSecretName") != "nvke-database" || ctl["appDb"] != nil {
 		t.Errorf("controller database values: %v %v", dig(ctl, "secrets"), ctl["appDb"])
-	}
-	if dig(ctl, "profiles", "image", "tag") != "v1" || dig(ctl, "profiles", "image", "digest") != "" {
-		t.Errorf("profiles image: %v", ctl["profiles"])
 	}
 	pg := readValues(t, filepath.Join(out, "postgresql", SiteValuesFile))
 	tp := readValues(t, filepath.Join(out, "temporal", SiteValuesFile))
@@ -490,7 +485,6 @@ func TestRender_LaunchLayerPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stack.Images.Profiles = "ghcr.io/example/controller-profiles:v1"
 	opts := siteRender(spec, stack, filepath.Join(t.TempDir(), "rendered"))
 	opts.DeployPath = launchLayer
 	if _, err := Render(context.Background(), opts); err != nil {
@@ -958,13 +952,11 @@ func TestRender_SiteSpecRefusals(t *testing.T) {
 	if _, err := Render(context.Background(), siteRender(blank, blankStack, filepath.Join(t.TempDir(), "r"))); err == nil || !strings.Contains(err.Error(), "environment: "+stackconfig.EnvNicoToken+" is not set") {
 		t.Errorf("whitespace-only token: %v", err)
 	}
-	// Refusals by field: no profiles image while the deploy path enables it, a
-	// non-secret value the templates cannot carry, an image override with no pin.
+	// Refusals by field: a non-secret value the templates cannot carry or an image override with no pin.
 	for name, tc := range map[string]struct {
 		mutate func(*stackconfig.Config)
 		want   string
 	}{
-		"profiles image": {func(s *stackconfig.Config) { s.Images.Profiles = "" }, "stack config: images.profiles is required"},
 		"quoted orgID":   {func(s *stackconfig.Config) { s.Nico.OrgID = "org\"x" }, "stack config: nico.orgID: the value holds a character"},
 		"unpinned image": {func(s *stackconfig.Config) { s.Images.Controller = "mirror.example.test/cwe" }, "stack config: images.controller: \"mirror.example.test/cwe\" names neither a tag nor a digest"},
 	} {
@@ -1146,7 +1138,6 @@ func imageArtifact(repo, name, arch string) nvkrrelease.Artifact {
 func TestRender_ReleaseChartVersionWins(t *testing.T) {
 	repo := "ghcr.io/example/recipes"
 	cwe := imageArtifact(repo, "cwe", "")
-	profiles := imageArtifact(repo, "controller-profiles", "")
 	capARM := imageArtifact(repo, "capnico-controller", "linux/arm64")
 	for name, tc := range map[string]struct {
 		version, recorded, warning string
@@ -1157,7 +1148,7 @@ func TestRender_ReleaseChartVersionWins(t *testing.T) {
 		p := newRegistry()
 		temporal, _ := chartArtifact(p, repo, "temporal")
 		temporal.ChartVersion = tc.version
-		release := &nvkrrelease.Release{Reference: repo + "/releases@" + digest([]byte("r")), Outputs: []nvkrrelease.Artifact{temporal, cwe, profiles, capARM}}
+		release := &nvkrrelease.Release{Reference: repo + "/releases@" + digest([]byte("r")), Outputs: []nvkrrelease.Artifact{temporal, cwe, capARM}}
 		out := filepath.Join(t.TempDir(), "r")
 		var log strings.Builder
 		if _, err := Render(context.Background(), RenderOptions{AllowTempOut: true, DeployPath: nico, Release: release, Arch: "linux/arm64", Out: out, Registry: p.open, Log: &log}); err != nil {
@@ -1202,12 +1193,11 @@ func TestRender_FromRegistry(t *testing.T) {
 	// warned about.
 	temporal.ChartVersion, controllerChart.ChartVersion = "0.74.0", "0.1.1"
 	cwe := imageArtifact(repo, "cwe", "")
-	profiles := imageArtifact(repo, "controller-profiles", "")
 	capAMD := imageArtifact(repo, "capnico-controller", "linux/amd64")
 	capARM := imageArtifact(repo, "capnico-controller-arm64", "linux/arm64")
 	// A release may reference an image as repository:tag@digest.
 	capARM.Reference = repo + "/capnico-controller-arm64:v0.0.45@" + capARM.Digest
-	release := &nvkrrelease.Release{Reference: repo + "/releases@" + digest([]byte("r")), Outputs: []nvkrrelease.Artifact{temporal, controllerChart, cwe, profiles, capAMD, capARM}}
+	release := &nvkrrelease.Release{Reference: repo + "/releases@" + digest([]byte("r")), Outputs: []nvkrrelease.Artifact{temporal, controllerChart, cwe, capAMD, capARM}}
 	out := filepath.Join(t.TempDir(), "rendered")
 	result, err := Render(context.Background(), RenderOptions{AllowTempOut: true, DeployPath: nico, Release: release, Arch: "linux/arm64", Out: out, Registry: p.open})
 	if err != nil {
@@ -1245,7 +1235,7 @@ func TestRender_FromRegistry(t *testing.T) {
 		t.Errorf("controller release.yaml: %+v", ctl)
 	}
 	values, _ := os.ReadFile(filepath.Join(out, "controller", "release-images.yaml"))
-	want := "image:\n  digest: \"" + cwe.Digest + "\"\n  repository: \"" + repo + "/cwe\"\nprofiles:\n  image:\n    digest: \"" + profiles.Digest + "\"\n    repository: \"" + repo + "/controller-profiles\"\n"
+	want := "image:\n  digest: \"" + cwe.Digest + "\"\n  repository: \"" + repo + "/cwe\"\n"
 	if !strings.HasSuffix(string(values), want) {
 		t.Errorf("release-images.yaml:\n%s\nwant suffix:\n%s", values, want)
 	}
@@ -1255,14 +1245,14 @@ func TestRender_FromRegistry(t *testing.T) {
 		!strings.Contains(string(kust), "newName: \""+repo+"/capnico-controller-arm64\"") || !strings.Contains(string(kust), "digest: \""+capARM.Digest+"\"") {
 		t.Errorf("kustomization:\n%s", kust)
 	}
-	// images.txt lists the three images as repository@digest, the tag
+	// images.txt lists the two selected images as repository@digest, the tag
 	// dropped, without layouts.
 	images, _ := os.ReadFile(filepath.Join(out, "images.txt"))
 	// In deploy-path order: capnico comes before the controller.
-	if string(images) != repo+"/capnico-controller-arm64@"+capARM.Digest+"\t\n"+cwe.Reference+"\t\n"+profiles.Reference+"\t\n" {
+	if string(images) != repo+"/capnico-controller-arm64@"+capARM.Digest+"\t\n"+cwe.Reference+"\t\n" {
 		t.Errorf("images.txt:\n%s", images)
 	}
-	if len(result.Images) != 3 {
+	if len(result.Images) != 2 {
 		t.Errorf("images: %+v", result.Images)
 	}
 	// Only the two charts were fetched, never an image.
@@ -1278,8 +1268,7 @@ func TestRender_Refusals(t *testing.T) {
 	p := newRegistry()
 	repo := "ghcr.io/example/recipes"
 	capARM := imageArtifact(repo, "capnico-controller-arm64", "linux/arm64")
-	profiles := imageArtifact(repo, "controller-profiles", "")
-	release := &nvkrrelease.Release{Reference: "s", Outputs: []nvkrrelease.Artifact{capARM, profiles}}
+	release := &nvkrrelease.Release{Reference: "s", Outputs: []nvkrrelease.Artifact{capARM}}
 	out := filepath.Join(t.TempDir(), "rendered")
 	_, err := Render(context.Background(), RenderOptions{AllowTempOut: true, DeployPath: nico, Release: release, Arch: "linux/amd64", Out: out, Registry: p.open})
 	if err == nil {
@@ -1312,7 +1301,7 @@ func TestRender_Refusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	cwe := imageArtifact(repo, "cwe", "")
-	rel := &nvkrrelease.Release{Reference: "s", Outputs: []nvkrrelease.Artifact{tampered, cwe, profiles, capARM}}
+	rel := &nvkrrelease.Release{Reference: "s", Outputs: []nvkrrelease.Artifact{tampered, cwe, capARM}}
 	_, err = Render(context.Background(), RenderOptions{AllowTempOut: true, DeployPath: nico, Release: rel, Arch: "linux/arm64", Out: filepath.Join(t.TempDir(), "r"), Registry: bad.open})
 	if err == nil || !strings.Contains(err.Error(), "the manifest is sha256:") {
 		t.Errorf("tampered manifest: %v", err)
@@ -1353,13 +1342,11 @@ func TestRender_FromRun(t *testing.T) {
 	tManifest := chartManifest(blob)
 	tDigest := writeLayout(t, packages, "temporal", tManifest, blob)
 	cweDigest := writeLayout(t, packages, "cwe", []byte(`{"config":{"digest":"sha256:0"}}`), nil)
-	profDigest := writeLayout(t, packages, "controller-profiles", []byte(`{"config":{"digest":"sha256:1"}}`), nil)
 	capDigest := writeLayout(t, packages, "capnico-controller-arm64", []byte(`{"config":{"digest":"sha256:2"}}`), nil)
 	ref := func(name, d string) string { return "nvkr.local/nvke/" + name + "@" + d }
 	release := &nvkrrelease.Release{Reference: "nvkr.local/nvke/releases@" + digest([]byte("x")), Outputs: []nvkrrelease.Artifact{
 		{Name: "temporal", Kind: "helm-oci", Digest: tDigest, Reference: ref("temporal", tDigest), ChartVersion: "0.74.0"},
 		{Name: "cwe", Kind: "oci", Digest: cweDigest, Reference: ref("cwe", cweDigest)},
-		{Name: "controller-profiles", Kind: "oci", Digest: profDigest, Reference: ref("controller-profiles", profDigest)},
 		{Name: "capnico-controller-arm64", Kind: "oci", Digest: capDigest, Reference: ref("capnico-controller-arm64", capDigest), Arch: "linux/arm64"},
 	}}
 	out := filepath.Join(t.TempDir(), "rendered")
@@ -1373,12 +1360,11 @@ func TestRender_FromRun(t *testing.T) {
 	}
 	images, _ := os.ReadFile(filepath.Join(out, "images.txt"))
 	want := ref("capnico-controller-arm64", capDigest) + "\t" + filepath.Join(packages, "capnico-controller-arm64") + "\n" +
-		ref("cwe", cweDigest) + "\t" + filepath.Join(packages, "cwe") + "\n" +
-		ref("controller-profiles", profDigest) + "\t" + filepath.Join(packages, "controller-profiles") + "\n"
+		ref("cwe", cweDigest) + "\t" + filepath.Join(packages, "cwe") + "\n"
 	if string(images) != want {
 		t.Errorf("images.txt:\n%s\nwant:\n%s", images, want)
 	}
-	if len(result.Images) != 3 || result.Images[0].Layout == "" {
+	if len(result.Images) != 2 || result.Images[0].Layout == "" {
 		t.Errorf("images: %+v", result.Images)
 	}
 	// An external tree names the images and no layout: a layout is a
@@ -1388,7 +1374,7 @@ func TestRender_FromRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	externalImages, _ := os.ReadFile(filepath.Join(externalOut, "images.txt"))
-	wantExternal := ref("capnico-controller-arm64", capDigest) + "\t\n" + ref("cwe", cweDigest) + "\t\n" + ref("controller-profiles", profDigest) + "\t\n"
+	wantExternal := ref("capnico-controller-arm64", capDigest) + "\t\n" + ref("cwe", cweDigest) + "\t\n"
 	if string(externalImages) != wantExternal {
 		t.Errorf("external images.txt:\n%s\nwant:\n%s", externalImages, wantExternal)
 	}
@@ -1414,9 +1400,8 @@ func TestRender_SiteAndRelease(t *testing.T) {
 	temporal, _ := chartArtifact(p, repo, "temporal")
 	temporal.ChartVersion = "0.74.0"
 	cwe := imageArtifact(repo, "cwe", "")
-	profiles := imageArtifact(repo, "controller-profiles", "")
 	capARM := imageArtifact(repo, "capnico-controller-arm64", "linux/arm64")
-	release := &nvkrrelease.Release{Reference: repo + "/releases@" + digest([]byte("r")), Outputs: []nvkrrelease.Artifact{temporal, cwe, profiles, capARM}}
+	release := &nvkrrelease.Release{Reference: repo + "/releases@" + digest([]byte("r")), Outputs: []nvkrrelease.Artifact{temporal, cwe, capARM}}
 	out := filepath.Join(t.TempDir(), "rendered")
 	spec, stack := filledInputs(t, false, nil)
 	stack.Images.Controller = "mirror.example.test/nvke/cwe:v1.2.3"

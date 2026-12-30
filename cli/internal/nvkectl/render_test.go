@@ -36,8 +36,6 @@ func filledStackConfig(t *testing.T, edits map[string]string) string {
 	}
 	values := map[string]string{
 		"REPLACE_NICO_ENDPOINT": "https://nico.example.com", "REPLACE_NICO_ORG_ID": "org-1", "REPLACE_NICO_API_NAME": "forge",
-		// deploy/nico enables profiles.image without a pin.
-		`"profiles": ""`: `"profiles": "ghcr.io/example/controller-profiles:v1"`,
 	}
 	for k, v := range edits {
 		values[k] = v

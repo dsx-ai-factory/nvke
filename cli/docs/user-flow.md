@@ -16,9 +16,9 @@ the reference it points at.
 | `nvkectl generate sitespec <name> --nodes hosts.csv` | Writes a site spec for `bootstrap site` from a node CSV. `--set path=value` fills in what the CSV does not carry. | Available |
 | `nvkectl bootstrap site -f sitespec.yaml` | Stands up an ephemeral Kind cluster running the NVKE controller, has the controller create the site cluster on the spec's hosts through `nvke-agent`, writes `<name>.kubeconfig` and `<name>-etcd-encryption-key.json`, tears the Kind cluster down on success. `--dry-run` validates the spec only. | Available |
 | `nvkectl validate sitespec -f sitespec.yaml` | Checks the site spec the way `bootstrap site` reads it and prints `valid`. | Available |
-| Write the stack config, `stack-config.json` | The controller stack install reads it: the NICo API, and under `images` the profile content image (required without a release) and, optionally, the controller image. Copy `deploy/examples/stack-config.json` and fill in every `REPLACE_*` value; the install refuses a placeholder. The tokens and passwords come from `NVKECTL_*` variables. Not read by `bootstrap site`. | Available |
+| Write the stack config, `stack-config.json` | The controller stack install reads it: the NICo API and, under `images.controller`, the controller image override. Copy `deploy/examples/stack-config.json` and fill in every `REPLACE_*` value; the install refuses a placeholder. The tokens and passwords come from `NVKECTL_*` variables. Not read by `bootstrap site`. | Available |
 | `nvkectl get bootstrap-manifest` | Prints the charts and images `bootstrap site` fetches, with version and digest. | Available |
-| `nvkr release verify` and `nvkr release export --reference <release>` | NVKR, not `nvkectl`: verifies a published release under your policy, then writes its description, the `--release` input of the install. Optional: without it the charts come from this checkout, the profile content image from the stack config's `images.profiles`, and the controller image from `images.controller` or, when that is empty, the deploy path's pin. | Not in the CLI |
+| `nvkr release verify` and `nvkr release export --reference <release>` | NVKR, not `nvkectl`: verifies a published release under your policy, then writes its description, the `--release` input of the install. Optional: without it the charts come from this checkout and the controller image from `images.controller` or, when that is empty, the deploy path's pin. | Not in the CLI |
 | `clusterctl init`, `deploy/nvke-deploy-local.sh install` | The management plane install, a short list of commands run in order: `clusterctl init` installs Cluster API; the wrapper installs the lab StorageClass, renders the `deploy/nico` deploy path for the site (Postgres, Temporal, SPIRE, CAPNICo, NKTP, the controller) and applies it, and gives the Cluster API controllers SPIRE exec-auth. See [Run NVKE end to end on one machine](../../docs/get-started/local-site.md). | Not in the CLI |
 | `nvkectl config set-site --url <controller-url> --kubeconfig <path>` | Points the CLI at an NVKE management plane. `use-site` switches between entries, `view` prints the config. | Available |
 | `nvkectl get providers` | Lists the Cluster API infrastructure providers the management plane can use, with their state. Alpha. | Available |
@@ -58,9 +58,10 @@ nvkr release export --reference <repo@digest> > release.json
 reference `verify` accepted. [Get NVKE artifacts from NVKR and write release manifests](../../docs/operate/build-node-images.md)
 explains what each command checks and writes. The release
 is optional: without it the install takes the charts from this checkout and
-their public repositories, the stack config names the profile content image
-in `images.profiles`, and `images.controller` may override the deploy path's
-pinned controller image.
+their public repositories, and `images.controller` may override the deploy
+path's pinned controller image. To stage a locally built controller image on
+the management nodes, follow
+[Stage the controller images](../../docs/operate/install-management-plane.md#stage-the-controller-images-on-the-management-nodes).
 
 ### 2. Describe the hosts and generate the site spec
 
@@ -116,8 +117,8 @@ read -rs NVKECTL_DATABASE_PASSWORD && export NVKECTL_DATABASE_PASSWORD
 ```
 
 Fill in every `REPLACE_*` value: the NICo API endpoint, organization ID and
-API name. Without a release, name the profile content image in
-`images.profiles`. The file holds no secret, so it can sit next to the site
+API name. Set `images.controller` if you supply a controller image instead of
+the release's image or the deploy path's pin. The file holds no secret, so it can sit next to the site
 spec. [deploy/README.md](https://github.com/dsx-ai-factory/nvke/blob/main/deploy/README.md) lists every key.
 
 ### 5. Install the controller stack

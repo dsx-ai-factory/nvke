@@ -101,8 +101,6 @@ releases:
       - values/controller-image.yaml
       - secrets:
           dbSecretName: nvke-database
-        profiles:
-          path: /profiles
         service:
           port: 30080
           nodePort: 30080

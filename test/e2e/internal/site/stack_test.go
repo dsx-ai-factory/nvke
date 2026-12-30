@@ -61,7 +61,6 @@ func testSBOM() Stack {
 	return Stack{
 		Assets:     DeployAssets{Dir: stackCheckout, Layout: layout},
 		Controller: Image{Repository: "nvcr.io/nvke/cwe", Tag: "v1.2.3"},
-		Profiles:   Image{Repository: "nvcr.io/nvke/profiles", Tag: "run-42"},
 		Provider:   NewNico("https://forge.example", "org", "tok", "forge"),
 		Tenant:     Tenant{User: "admin", Password: "p"},
 		Arch:       "arm64",
@@ -127,8 +126,6 @@ func TestSBOMRender(t *testing.T) {
 		"spiffe.trustDomain":               "e2e-site.nke.local",
 		"spiffe.spire.serverAddress":       "10.0.0.5",
 		"nodeAgent.spireAttestationMethod": "tpm",
-		"profiles.image.repository":        "nvcr.io/nvke/profiles",
-		"profiles.image.tag":               "run-42",
 	} {
 		if got := dig(t, controllerValues, strings.Split(keys, ".")...); got != want {
 			t.Errorf("controller %s = %v, want %s", keys, got, want)
@@ -313,7 +310,6 @@ func TestStackValidation(t *testing.T) {
 	for name, mutate := range map[string]func(*Stack){
 		"arch":          func(d *Stack) { d.Arch = "riscv64" },
 		"controller":    func(d *Stack) { d.Controller.Tag = "" },
-		"profiles":      func(d *Stack) { d.Profiles = Image{} },
 		"provider":      func(d *Stack) { d.Provider = NewNico("https://forge.example", "org", "", "forge") },
 		"no provider":   func(d *Stack) { d.Provider = nil },
 		"storage class": func(d *Stack) { d.StorageClassManifest = "https://example/sc.yaml" },

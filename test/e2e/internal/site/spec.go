@@ -43,8 +43,7 @@ type Spec struct {
 	// pull credential.
 	//
 	// Paths, where ControllerImage and CAPIProvisionedImage below are
-	// references. More archives are staged than references are passed: the
-	// profiles image is the deploy's, and nvkectl never names it.
+	// references.
 	ImageArchives []string
 
 	KubernetesVersion string

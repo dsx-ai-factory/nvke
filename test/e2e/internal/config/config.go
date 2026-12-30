@@ -118,9 +118,6 @@ type SiteImages struct {
 	Controller SiteImage `json:"controller"`
 	// CAPIProvisioned's tag is the capi-provisioned -e2e.versions key.
 	CAPIProvisioned SiteImage `json:"capi-provisioned"`
-	// Profiles is built from controller/test/fixtures and published nowhere,
-	// so it has no version key and its tag is here.
-	Profiles SiteImage `json:"profiles"`
 }
 
 // SiteImage is an image by repository, and the docker save archive of it.
@@ -147,7 +144,6 @@ func (i SiteImages) validate() error {
 	}{
 		{"controller", i.Controller, false},
 		{"capi-provisioned", i.CAPIProvisioned, false},
-		{"profiles", i.Profiles, true},
 	} {
 		if image.image.Repository == "" || image.image.Archive == "" {
 			problems = append(problems, image.name+" needs a repository and an archive")
@@ -208,9 +204,6 @@ func (c *Config) applyDefaults() {
 	setDefault(&images.Controller.Archive, DefaultSiteInputs+"/controller.tar")
 	setDefault(&images.CAPIProvisioned.Repository, "ghcr.io/dsx-ai-factory/nvke/cluster-api-provider-provisioned")
 	setDefault(&images.CAPIProvisioned.Archive, DefaultSiteInputs+"/capi-provisioned.tar")
-	setDefault(&images.Profiles.Repository, "nke-e2e-profiles")
-	setDefault(&images.Profiles.Tag, "local")
-	setDefault(&images.Profiles.Archive, DefaultSiteInputs+"/profiles.tar")
 }
 
 func setDefault(field *string, def string) {
