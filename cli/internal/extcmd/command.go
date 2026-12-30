@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package extcmd builds and runs external programs.
+//
+// A Command is one program with its arguments, environment, working directory and output.
+// The typed commands, such as Kubectl and Kind, hold the arguments of each operation of a program.
+// They run through a RunFunc: RunOnHost, which uses a Command, or the fake of a test.
 package extcmd
 
 import (
