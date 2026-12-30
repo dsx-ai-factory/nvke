@@ -73,7 +73,7 @@ NVKECTL_LDFLAGS := \
 
 .PHONY: build build-cross test test-artifact test-e2e-bootstrap test-e2e-bootstrap-nico fmt lint license file-license-check check-no-docker \
 	ensure-capd-image ensure-provisioned-provider-image images \
-	nodes-up nodes-down nodes-status nodes-hosts nodes-attested
+	nodes-up nodes-down nodes-status nodes-hosts nodes-attested teardown teardown-plan
 
 # The platforms shipped on a release. nvkectl is the one binary here a human
 # downloads, so it is cross-built; the others are deployed, not fetched.
@@ -248,6 +248,19 @@ nodes-down:
 
 nodes-status:
 	$(GO) run ./e2e/bootstrap/substrate/cmd/nodes status
+
+# Removes everything a bootstrap e2e run creates: the node containers above,
+# the kept bootstrap cluster, the host network state, nico-sim and its workers,
+# and the BGP speaker. run.sh's EXIT path runs the same command; this target is
+# for a host an interrupted run, or NVKECTL_E2E_KEEP=1, left dirty. The steps
+# are idempotent, so it is safe on a clean host. Needs root for the iptables
+# and `ip` steps. `teardown-plan` names what it would remove and removes
+# nothing.
+teardown:
+	$(GO) run ./e2e/bootstrap/teardown/cmd/teardown run
+
+teardown-plan:
+	$(GO) run ./e2e/bootstrap/teardown/cmd/teardown plan
 
 # TPM attestation stage of the bootstrap e2e. Split in two because
 # the stage straddles a `nvkectl bootstrap site` invocation: the thumbprints go

@@ -64,7 +64,14 @@ start_bgp_speaker() {
 
   # Host networking lets zebra install routes used by both nerdctl bridges.
   # Capabilities match controller/hack/bgp-containers/up.sh.
-  defer teardown_bgp_speaker
+  #
+  # run-nico.sh still keeps the speaker's teardown on its own `defer` list.
+  # run.sh has none: e2e/bootstrap/teardown removes the speaker by name, so
+  # registering it here would tear it down twice. Both callers source this
+  # file, so ask which one it is rather than assuming.
+  if declare -F defer >/dev/null 2>&1; then
+    defer teardown_bgp_speaker
+  fi
   nerdctl run -d --name "${BGP_CONTAINER}" \
     --net host \
     --cap-add NET_ADMIN --cap-add SYS_ADMIN --cap-add NET_BIND_SERVICE \

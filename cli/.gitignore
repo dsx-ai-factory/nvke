@@ -18,7 +18,12 @@ e2e/bootstrap/.bootstrap-nico.log
 e2e/bootstrap/.bgp-nico/
 
 # E2E scratch: what the Go test that runs `bootstrap site` prints about the run
-# itself. nvkectl's own output is in the bootstrap log beside it.
+# itself, and nvkectl's own output beside it.
+#
+# The bootstrap log is what the suite's gitleaks scan reads, so it is the one
+# file here most likely to hold a credential. The EXIT path used to remove it
+# on every run, which is why it was never listed; NVKECTL_E2E_KEEP=1 keeps it.
+e2e/bootstrap/.bootstrap.log
 e2e/bootstrap/.bootstrap-go-test.log
 e2e/bootstrap/.bootstrap-nico-go-test.log
 
