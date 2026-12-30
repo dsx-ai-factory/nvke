@@ -73,31 +73,6 @@ func TestToolsBuildTheirCommandLines(t *testing.T) {
 			want: "kubectl --kubeconfig seed.kubeconfig -n capi get deployment manager",
 		},
 		{
-			name: "kubectl list deployments with a label",
-			run:  output(func() (string, error) { return kubectl.ListDeploymentsWithLabel(ctx, "app.kubernetes.io/name") }),
-			want: "kubectl --kubeconfig seed.kubeconfig get deployments --all-namespaces -l app.kubernetes.io/name -o json",
-		},
-		{
-			name: "kubectl list CRDs",
-			run:  output(func() (string, error) { return kubectl.ListCRDs(ctx) }),
-			want: "kubectl --kubeconfig seed.kubeconfig get crd -o json",
-		},
-		{
-			name: "kubectl get secret",
-			run:  output(func() (string, error) { return kubectl.In("nvke").GetSecret(ctx, "etcd-key") }),
-			want: "kubectl --kubeconfig seed.kubeconfig -n nvke get secret etcd-key -o json",
-		},
-		{
-			name: "kubectl get secret value",
-			run:  output(func() (string, error) { return kubectl.In("nvke").GetSecretValue(ctx, "site-kubeconfig", "value") }),
-			want: "kubectl --kubeconfig seed.kubeconfig -n nvke get secret site-kubeconfig -o jsonpath={.data.value}",
-		},
-		{
-			name: "kubectl secret exists",
-			run:  func() error { _, err := kubectl.In("nvke").SecretExists(ctx, "credentials"); return err },
-			want: "kubectl --kubeconfig seed.kubeconfig -n nvke get secret credentials --ignore-not-found -o name",
-		},
-		{
 			name: "kubectl list all resources",
 			run:  output(func() (string, error) { return kubectl.ListAllResources(ctx) }),
 			want: "kubectl --kubeconfig seed.kubeconfig get all,events -A -o wide",
@@ -283,23 +258,6 @@ func TestKindClusters(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.Equal(t, tc.want, clusters)
-		})
-	}
-}
-
-func TestSecretExists(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		out  string
-		want bool
-	}{
-		{name: "kubectl names the secret", out: "secret/credentials\n", want: true},
-		{name: "kubectl prints nothing", out: ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			present, err := extcmd.Kubectl{Run: answer(tc.out, nil)}.SecretExists(t.Context(), "credentials")
-			require.NoError(t, err)
-			require.Equal(t, tc.want, present)
 		})
 	}
 }

@@ -136,32 +136,6 @@ func (k Kubectl) GetDeployment(ctx context.Context, name string) error {
 	return k.run(ctx, "get", "deployment", name)
 }
 
-// ListDeploymentsWithLabel returns, as JSON, the deployments of every namespace that carry label.
-func (k Kubectl) ListDeploymentsWithLabel(ctx context.Context, label string) (string, error) {
-	return k.output(ctx, "get", "deployments", "--all-namespaces", "-l", label, "-o", "json")
-}
-
-// ListCRDs returns the custom resource definitions as JSON.
-func (k Kubectl) ListCRDs(ctx context.Context) (string, error) {
-	return k.output(ctx, "get", "crd", "-o", "json")
-}
-
-// GetSecret returns the Secret name as JSON.
-func (k Kubectl) GetSecret(ctx context.Context, name string) (string, error) {
-	return k.output(ctx, "get", "secret", name, "-o", "json")
-}
-
-// GetSecretValue returns the value of key in the Secret name, base64-encoded.
-func (k Kubectl) GetSecretValue(ctx context.Context, name, key string) (string, error) {
-	return k.output(ctx, "get", "secret", name, "-o", "jsonpath={.data."+key+"}")
-}
-
-// SecretExists reports whether the Secret name exists.
-func (k Kubectl) SecretExists(ctx context.Context, name string) (bool, error) {
-	out, err := k.output(ctx, "get", "secret", name, "--ignore-not-found", "-o", "name")
-	return strings.TrimSpace(out) != "", err
-}
-
 // ListAllResources lists the workloads and events of every namespace.
 func (k Kubectl) ListAllResources(ctx context.Context) (string, error) {
 	return k.output(ctx, "get", "all,events", "-A", "-o", "wide")
