@@ -63,6 +63,9 @@ type BundleFetcher struct {
 	TempDir        string // Directory that holds the temporary files of the signature check. Empty uses the system temp directory.
 	OpenRepository func(string) (oras.ReadOnlyTarget, error)
 	Policy         SignerPolicy
+	// ManifestDir is the absolute directory of the install manifest file. A local bundle location is relative to it.
+	// It is empty for a manifest from a registry.
+	ManifestDir string
 }
 
 // SignerPolicy holds the Cosign public key and the exceptions the operator allows.
@@ -91,7 +94,7 @@ type selectedBundle struct {
 
 // FetchBundles downloads every bundle of manifest, verifies the signature of each registry bundle and leaves no files.
 // diagnostics receives the output of Cosign and a warning for each unsigned bundle.
-func (f BundleFetcher) FetchBundles(ctx context.Context, manifest *PinnedManifest, diagnostics io.Writer) (map[BundleType]FetchedBundle, error) {
+func (f BundleFetcher) FetchBundles(ctx context.Context, manifest *v1alpha1.InstallManifest, diagnostics io.Writer) (map[BundleType]FetchedBundle, error) {
 	if diagnostics == nil {
 		return nil, errors.New("bundle fetch requires diagnostics")
 	}
@@ -125,13 +128,13 @@ func (f BundleFetcher) FetchBundles(ctx context.Context, manifest *PinnedManifes
 }
 
 // CheckBundles rejects a manifest whose bundles FetchBundles cannot fetch. It reads no bundle.
-func (f BundleFetcher) CheckBundles(manifest *PinnedManifest) error {
+func (f BundleFetcher) CheckBundles(manifest *v1alpha1.InstallManifest) error {
 	_, err := f.selectBundles(manifest)
 	return err
 }
 
 // selectBundles resolves and checks every bundle of manifest and returns the bundles in fetch order.
-func (f BundleFetcher) selectBundles(manifest *PinnedManifest) ([]selectedBundle, error) {
+func (f BundleFetcher) selectBundles(manifest *v1alpha1.InstallManifest) ([]selectedBundle, error) {
 	var bundles []selectedBundle
 	for _, selected := range []struct {
 		bundleType BundleType
@@ -143,7 +146,7 @@ func (f BundleFetcher) selectBundles(manifest *PinnedManifest) ([]selectedBundle
 		if selected.bundle == nil {
 			continue
 		}
-		d, err := manifest.bundleDescriptor(*selected.bundle)
+		d, err := f.resolveLocation(*selected.bundle)
 		if err == nil {
 			err = f.checkDescriptor(d)
 		}
@@ -153,6 +156,24 @@ func (f BundleFetcher) selectBundles(manifest *PinnedManifest) ([]selectedBundle
 		bundles = append(bundles, selectedBundle{bundleType: selected.bundleType, descriptor: d})
 	}
 	return bundles, nil
+}
+
+// resolveLocation resolves the location of bundle to a repository or to a local archive.
+func (f BundleFetcher) resolveLocation(bundle v1alpha1.Bundle) (bundleDescriptor, error) {
+	d := bundleDescriptor{Digest: bundle.Digest, DeploymentTool: DeploymentTool(bundle.DeploymentTool)}
+	repository, inRegistry := strings.CutPrefix(bundle.Location, registryScheme)
+	file, inFile := strings.CutPrefix(bundle.Location, fileScheme)
+	switch {
+	case inRegistry:
+		d.Repository = repository
+	case !inFile:
+		return bundleDescriptor{}, fmt.Errorf("location %q must start with %s or %s", bundle.Location, registryScheme, fileScheme)
+	case f.ManifestDir == "":
+		return bundleDescriptor{}, fmt.Errorf("location %s: an install manifest from a registry requires %s bundle locations", bundle.Location, registryScheme)
+	default:
+		d.LocalArchive = filepath.Join(f.ManifestDir, filepath.FromSlash(file))
+	}
+	return d, nil
 }
 
 // checkDescriptor rejects a descriptor that cannot be fetched. It reads nothing.

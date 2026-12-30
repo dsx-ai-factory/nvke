@@ -321,36 +321,36 @@ func managementPlaneDocument(path string) ([]byte, bool) {
 }
 
 // loadManagementPlane reads the management plane document in raw, which the file at path holds, and the install manifest it pins.
-// It returns the site spec that the document describes and the manifest.
+// It returns the site spec that the document describes, the manifest and the directory of the manifest file.
 func loadManagementPlane(
 	ctx context.Context,
 	path string,
 	raw []byte,
 	opts *bootstrapSiteOptions,
 	openRepository func(string) (oras.ReadOnlyTarget, error),
-) (*sitespec.SiteSpec, *installmanifest.PinnedManifest, error) {
+) (*sitespec.SiteSpec, *v1alpha1.InstallManifest, string, error) {
 	if os.Getenv(installManifestEnableEnv) != "1" {
-		return nil, nil, fmt.Errorf("%s is a management plane document, which is a work in progress and not available yet; set %s=1 to enable it",
+		return nil, nil, "", fmt.Errorf("%s is a management plane document, which is a work in progress and not available yet; set %s=1 to enable it",
 			path, installManifestEnableEnv)
 	}
 	if overrides := imageOverrides(opts); len(overrides) > 0 {
-		return nil, nil, fmt.Errorf("%s cannot be set with a management plane document: the bundles of its install manifest select the images",
+		return nil, nil, "", fmt.Errorf("%s cannot be set with a management plane document: the bundles of its install manifest select the images",
 			strings.Join(overrides, ", "))
 	}
 	plane, err := v1alpha1.DecodeManagementPlane(raw)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", path, err)
+		return nil, nil, "", fmt.Errorf("%s: %w", path, err)
 	}
-	manifest, err := installmanifest.ReadPinnedManifest(ctx, plane.Spec.InstallManifestRef, filepath.Dir(path), openRepository)
+	manifest, manifestDir, err := installmanifest.ReadPinnedManifest(ctx, plane.Spec.InstallManifestRef, filepath.Dir(path), openRepository)
 	if err != nil {
-		return nil, nil, fmt.Errorf("management plane file %s: %w", path, err)
+		return nil, nil, "", fmt.Errorf("management plane file %s: %w", path, err)
 	}
 	inv, err := sitespec.FromManagementPlane(plane, sitespec.Provider(manifest.Spec.BootstrapInfraProvider), path,
 		sitespec.WithAllowControlPlaneWithoutVIP(opts.allowControlPlaneWithoutVIP))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
-	return inv, manifest, nil
+	return inv, manifest, manifestDir, nil
 }
 
 // imageOverrides returns the flags and variables that are set and that name an NVKE image.
@@ -416,8 +416,10 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// Only an install manifest selects bundles.
 	var (
 		inv      *sitespec.SiteSpec
-		manifest *installmanifest.PinnedManifest
-		fileKind = "site spec"
+		manifest *v1alpha1.InstallManifest
+		// manifestDir is the directory of the install manifest file.
+		manifestDir string
+		fileKind    = "site spec"
 	)
 	raw, isManagementPlane := managementPlaneDocument(opts.siteSpec)
 	if isManagementPlane {
@@ -426,7 +428,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		if absErr != nil {
 			return absErr
 		}
-		inv, manifest, err = loadManagementPlane(ctx, path, raw, opts, openRepository)
+		inv, manifest, manifestDir, err = loadManagementPlane(ctx, path, raw, opts, openRepository)
 	} else {
 		inv, err = sitespec.Load(opts.siteSpec, sitespec.WithAllowControlPlaneWithoutVIP(opts.allowControlPlaneWithoutVIP))
 	}
@@ -467,7 +469,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	}
 
 	// Before the dry-run return, so a bundle that a real run rejects fails the dry run.
-	fetcher := installmanifest.BundleFetcher{OpenRepository: openRepository, Policy: installmanifest.SignerPolicy{
+	fetcher := installmanifest.BundleFetcher{OpenRepository: openRepository, ManifestDir: manifestDir, Policy: installmanifest.SignerPolicy{
 		PublicKey: os.Getenv(bundleSignerKeyEnv), AllowUnsignedLocal: os.Getenv(allowUnsignedLocalBundleEnv) == "1",
 	}}
 	if manifest != nil {
@@ -1526,7 +1528,7 @@ func requireContainerRuntime(lookPath func(string) (string, error)) error {
 func fetchAndUnpackBundles(
 	ctx context.Context,
 	fetcher installmanifest.BundleFetcher,
-	manifest *installmanifest.PinnedManifest,
+	manifest *v1alpha1.InstallManifest,
 	dir string,
 ) (map[installmanifest.BundleType]nvkedeploy.UnpackedBundle, error) {
 	fetched, err := fetcher.FetchBundles(ctx, manifest, os.Stderr)

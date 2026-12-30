@@ -51,12 +51,8 @@ func registryBundle(repository, pin string) v1alpha1.Bundle {
 	return v1alpha1.Bundle{Location: "oci://" + repository, Digest: pin, DeploymentTool: string(installmanifest.Helmfile)}
 }
 
-// pinnedManifest returns a manifest read from dir, or from a registry when dir is empty.
-func pinnedManifest(dir string, seed v1alpha1.Bundle, managementPlane *v1alpha1.Bundle) *installmanifest.PinnedManifest {
-	return &installmanifest.PinnedManifest{
-		InstallManifest: v1alpha1.InstallManifest{Spec: v1alpha1.InstallManifestSpec{SeedBundle: seed, ManagementPlaneBundle: managementPlane}},
-		Dir:             dir,
-	}
+func installManifest(seed v1alpha1.Bundle, managementPlane *v1alpha1.Bundle) *v1alpha1.InstallManifest {
+	return &v1alpha1.InstallManifest{Spec: v1alpha1.InstallManifestSpec{SeedBundle: seed, ManagementPlaneBundle: managementPlane}}
 }
 
 func unsignedFetcher(t *testing.T) installmanifest.BundleFetcher {
@@ -107,7 +103,8 @@ func TestFetchLocalBundlesInOrder(t *testing.T) {
 	dir := t.TempDir()
 	seed, site := localBundle(t, dir, archive), localBundle(t, dir, archive)
 	var diagnostics bytes.Buffer
-	fetched, err := fetcher.FetchBundles(t.Context(), pinnedManifest(dir, seed, &site), &diagnostics)
+	fetcher.ManifestDir = dir
+	fetched, err := fetcher.FetchBundles(t.Context(), installManifest(seed, &site), &diagnostics)
 	require.NoError(t, err)
 	want := installmanifest.FetchedBundle{Archive: archive, DeploymentTool: installmanifest.Helmfile, Digest: seed.Digest}
 	require.Equal(t, map[installmanifest.BundleType]installmanifest.FetchedBundle{
@@ -122,36 +119,36 @@ func TestRejectsManifestBeforeDownload(t *testing.T) {
 	// The seed's archive is missing, so reading it before the check would fail with a different error.
 	dir := t.TempDir()
 	seed := fileBundle(filepath.Join(dir, "missing.tar.gz"), digest.FromString("bundle").String())
-	withManagementPlane := func(edit func(*v1alpha1.Bundle)) *installmanifest.PinnedManifest {
+	withManagementPlane := func(edit func(*v1alpha1.Bundle)) *v1alpha1.InstallManifest {
 		managementPlane := seed
 		edit(&managementPlane)
-		return pinnedManifest(dir, seed, &managementPlane)
+		return installManifest(seed, &managementPlane)
 	}
 	inRegistry := func(repository string) func(*v1alpha1.Bundle) {
 		return func(b *v1alpha1.Bundle) { b.Location = "oci://" + repository }
 	}
-	fromRegistry := pinnedManifest("", seed, nil)
-	relativeDir := pinnedManifest("release", seed, &seed)
 	for _, tc := range []struct {
-		name     string
-		manifest *installmanifest.PinnedManifest
-		want     string
+		name        string
+		manifestDir string
+		manifest    *v1alpha1.InstallManifest
+		want        string
 	}{
-		{"deployment tool", withManagementPlane(func(b *v1alpha1.Bundle) { b.DeploymentTool = "argocd" }), `management-plane bundle sha256:.*unsupported deployment tool "argocd"`},
-		{"digest", withManagementPlane(func(b *v1alpha1.Bundle) { b.Digest = "sha256:short" }), "management-plane bundle .*expected a pinned SHA-256 digest"},
-		{"digest algorithm", withManagementPlane(func(b *v1alpha1.Bundle) { b.Digest = digest.SHA512.FromString("bundle").String() }), "management-plane bundle .*expected a pinned SHA-256 digest"},
-		{"location scheme", withManagementPlane(func(b *v1alpha1.Bundle) { b.Location = "https://example.org/site.tar.gz" }), `management-plane bundle .*must start with oci:// or file:\./`},
-		{"local archive of a manifest from a registry", fromRegistry, `seed bundle .*location file:\./missing\.tar\.gz: an install manifest from a registry requires oci:// bundle locations`},
-		{"manifest directory that is not absolute", relativeDir, "seed bundle .*must be absolute"},
-		{"repository with a tag", withManagementPlane(inRegistry("example.org/nvke/site:latest")), "management-plane bundle .*without a tag or digest"},
-		{"repository with an empty tag", withManagementPlane(inRegistry("example.org/nvke/site:")), "management-plane bundle .*without a tag or digest"},
-		{"repository with an empty digest", withManagementPlane(inRegistry("example.org/nvke/site@")), "management-plane bundle .*without a tag or digest"},
-		{"registry host without a dot or a port", withManagementPlane(inRegistry("registry/nvke/site")), "management-plane bundle .*must contain a dot or a port"},
-		{"registry host that starts with a dash", withManagementPlane(inRegistry("--output-file=example.org/nvke/site")), "management-plane bundle .*must not start with a dash"},
-		{"no signer key", withManagementPlane(inRegistry("example.org/nvke/site")), "management-plane bundle .*Cosign public key"},
+		{"deployment tool", dir, withManagementPlane(func(b *v1alpha1.Bundle) { b.DeploymentTool = "argocd" }), `management-plane bundle sha256:.*unsupported deployment tool "argocd"`},
+		{"digest", dir, withManagementPlane(func(b *v1alpha1.Bundle) { b.Digest = "sha256:short" }), "management-plane bundle .*expected a pinned SHA-256 digest"},
+		{"digest algorithm", dir, withManagementPlane(func(b *v1alpha1.Bundle) { b.Digest = digest.SHA512.FromString("bundle").String() }), "management-plane bundle .*expected a pinned SHA-256 digest"},
+		{"location scheme", dir, withManagementPlane(func(b *v1alpha1.Bundle) { b.Location = "https://example.org/site.tar.gz" }), `management-plane bundle .*must start with oci:// or file:\./`},
+		{"local archive of a manifest from a registry", "", installManifest(seed, nil), `seed bundle .*location file:\./missing\.tar\.gz: an install manifest from a registry requires oci:// bundle locations`},
+		{"manifest directory that is not absolute", "release", installManifest(seed, &seed), "seed bundle .*must be absolute"},
+		{"repository with a tag", dir, withManagementPlane(inRegistry("example.org/nvke/site:latest")), "management-plane bundle .*without a tag or digest"},
+		{"repository with an empty tag", dir, withManagementPlane(inRegistry("example.org/nvke/site:")), "management-plane bundle .*without a tag or digest"},
+		{"repository with an empty digest", dir, withManagementPlane(inRegistry("example.org/nvke/site@")), "management-plane bundle .*without a tag or digest"},
+		{"registry host without a dot or a port", dir, withManagementPlane(inRegistry("registry/nvke/site")), "management-plane bundle .*must contain a dot or a port"},
+		{"registry host that starts with a dash", dir, withManagementPlane(inRegistry("--output-file=example.org/nvke/site")), "management-plane bundle .*must not start with a dash"},
+		{"no signer key", dir, withManagementPlane(inRegistry("example.org/nvke/site")), "management-plane bundle .*Cosign public key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fetcher := unsignedFetcher(t)
+			fetcher.ManifestDir = tc.manifestDir
 			fetcher.OpenRepository = func(string) (oras.ReadOnlyTarget, error) {
 				t.Fatal("unexpected repository access")
 				return nil, nil
@@ -166,11 +163,11 @@ func TestRejectsManifestBeforeDownload(t *testing.T) {
 
 func TestRejectsMissingDiagnosticsAndOpener(t *testing.T) {
 	dir := t.TempDir()
-	local := pinnedManifest(dir, localBundle(t, dir, chartBundle(t)), nil)
-	inRegistry := pinnedManifest("", registryBundle("example.org/nvke/seed", digest.FromString("manifest").String()), nil)
+	local := installManifest(localBundle(t, dir, chartBundle(t)), nil)
+	inRegistry := installManifest(registryBundle("example.org/nvke/seed", digest.FromString("manifest").String()), nil)
 	for _, tc := range []struct {
 		name        string
-		manifest    *installmanifest.PinnedManifest
+		manifest    *v1alpha1.InstallManifest
 		diagnostics io.Writer
 		want        string
 	}{
@@ -179,6 +176,7 @@ func TestRejectsMissingDiagnosticsAndOpener(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fetcher := unsignedFetcher(t)
+			fetcher.ManifestDir = dir
 			fetcher.Policy.PublicKey = "operator.pub"
 			_, err := fetcher.FetchBundles(t.Context(), tc.manifest, tc.diagnostics)
 			require.ErrorContains(t, err, tc.want)
@@ -199,7 +197,8 @@ func TestCancelDuringSecondBundle(t *testing.T) {
 	dir := t.TempDir()
 	first := localBundle(t, dir, chartBundle(t))
 	second := registryBundle("example.org/bundles/site", first.Digest)
-	_, err := fetcher.FetchBundles(ctx, pinnedManifest(dir, first, &second), io.Discard)
+	fetcher.ManifestDir = dir
+	_, err := fetcher.FetchBundles(ctx, installManifest(first, &second), io.Discard)
 	require.ErrorIs(t, err, context.Canceled)
 	requireEmptyTempDir(t, fetcher.TempDir)
 }
@@ -226,7 +225,8 @@ func TestCancelAfterSeedFetched(t *testing.T) {
 				return len(p), nil
 			})
 			dir := t.TempDir()
-			manifest := pinnedManifest(dir, localBundle(t, dir, chartBundle(t)), nil)
+			fetcher.ManifestDir = dir
+			manifest := installManifest(localBundle(t, dir, chartBundle(t)), nil)
 			if tc.withSecondBundle {
 				second := localBundle(t, dir, chartBundle(t))
 				manifest.Spec.ManagementPlaneBundle = &second
@@ -269,7 +269,7 @@ func TestRegistryBundleTypeAndSignature(t *testing.T) {
 			}
 			seed := registryBundle(repo, pin)
 			var diagnostics bytes.Buffer
-			fetched, err := fetcher.FetchBundles(t.Context(), pinnedManifest("", seed, nil), &diagnostics)
+			fetched, err := fetcher.FetchBundles(t.Context(), installManifest(seed, nil), &diagnostics)
 			if tc.want == "" {
 				require.NoError(t, err)
 				require.Equal(t, installmanifest.FetchedBundle{Archive: bundle, DeploymentTool: installmanifest.Helmfile, Digest: pin}, fetched[installmanifest.SeedBundle])
@@ -319,7 +319,7 @@ func TestCosignArgumentsFollowSignerPolicy(t *testing.T) {
 				Policy:         tc.policy,
 			}
 			seed := registryBundle(repo, pin)
-			_, err := fetcher.FetchBundles(t.Context(), pinnedManifest("", seed, nil), io.Discard)
+			_, err := fetcher.FetchBundles(t.Context(), installManifest(seed, nil), io.Discard)
 			if tc.cosignExit == "" {
 				require.NoError(t, err)
 			} else {
@@ -362,7 +362,7 @@ wait
 	diagnostics := writerFunc(func(p []byte) (int, error) { cancel(); return len(p), nil })
 
 	start := time.Now()
-	_, err := fetcher.FetchBundles(ctx, pinnedManifest("", seed, nil), diagnostics)
+	_, err := fetcher.FetchBundles(ctx, installManifest(seed, nil), diagnostics)
 	require.ErrorIs(t, err, context.Canceled)
 	require.Less(t, time.Since(start), 10*time.Second)
 	requireEmptyTempDir(t, fetcher.TempDir)
@@ -390,7 +390,7 @@ func TestCancelledSignatureCheckDoesNotWaitForBlockedDiagnostics(t *testing.T) {
 	seed := registryBundle("example.org/nvke/seed", pin)
 	done := make(chan error, 1)
 	go func() {
-		_, err := fetcher.FetchBundles(ctx, pinnedManifest("", seed, nil), diagnostics)
+		_, err := fetcher.FetchBundles(ctx, installManifest(seed, nil), diagnostics)
 		done <- err
 	}()
 
@@ -427,7 +427,8 @@ func TestLocalArchiveMustBeABoundedRegularFile(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fetcher := unsignedFetcher(t)
 			local := fileBundle(tc.path, digest.FromString("bundle").String())
-			_, err := fetcher.FetchBundles(t.Context(), pinnedManifest(filepath.Dir(tc.path), local, nil), io.Discard)
+			fetcher.ManifestDir = filepath.Dir(tc.path)
+			_, err := fetcher.FetchBundles(t.Context(), installManifest(local, nil), io.Discard)
 			require.ErrorContains(t, err, "local bundle must be a regular file of at most 150 MiB")
 			requireEmptyTempDir(t, fetcher.TempDir)
 		})
@@ -437,12 +438,12 @@ func TestLocalArchiveMustBeABoundedRegularFile(t *testing.T) {
 func TestUnsignedLocalRequiresOptInAndPin(t *testing.T) {
 	dir := t.TempDir()
 	local := localBundle(t, dir, chartBundle(t))
-	fetcher := installmanifest.BundleFetcher{TempDir: t.TempDir()}
-	_, err := fetcher.FetchBundles(t.Context(), pinnedManifest(dir, local, nil), io.Discard)
+	fetcher := installmanifest.BundleFetcher{TempDir: t.TempDir(), ManifestDir: dir}
+	_, err := fetcher.FetchBundles(t.Context(), installManifest(local, nil), io.Discard)
 	require.ErrorContains(t, err, "operator opt-in")
 	local.Digest = digest.FromString("other archive").String()
 	fetcher.Policy.AllowUnsignedLocal = true
-	_, err = fetcher.FetchBundles(t.Context(), pinnedManifest(dir, local, nil), io.Discard)
+	_, err = fetcher.FetchBundles(t.Context(), installManifest(local, nil), io.Discard)
 	require.ErrorContains(t, err, "local bundle digest is")
 	requireEmptyTempDir(t, fetcher.TempDir)
 }

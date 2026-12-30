@@ -38,13 +38,14 @@ func TestReadPinnedManifestFromAFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "release", "install-manifest.yaml"), raw, 0o600))
 	ref := "file:./release/install-manifest.yaml@" + digest.FromBytes(raw).String()
 
-	manifest, err := installmanifest.ReadPinnedManifest(t.Context(), ref, dir, noRepository)
+	manifest, manifestDir, err := installmanifest.ReadPinnedManifest(t.Context(), ref, dir, noRepository)
 	require.NoError(t, err)
 	require.Equal(t, "provisioned", manifest.Spec.BootstrapInfraProvider)
 	require.Equal(t, "file:./bundles/seed.tar.gz", manifest.Spec.SeedBundle.Location)
 	// A local archive is relative to the manifest file, not to the management plane document.
-	require.Equal(t, filepath.Join(dir, "release"), manifest.Dir)
+	require.Equal(t, filepath.Join(dir, "release"), manifestDir)
 	fetcher := installmanifest.BundleFetcher{
+		ManifestDir:    manifestDir,
 		OpenRepository: noRepository,
 		Policy:         installmanifest.SignerPolicy{PublicKey: "operator.pub", AllowUnsignedLocal: true},
 	}
@@ -53,19 +54,19 @@ func TestReadPinnedManifestFromAFile(t *testing.T) {
 
 	t.Run("a file that the reference does not pin", func(t *testing.T) {
 		other := "file:./release/install-manifest.yaml@" + digest.FromString("another manifest").String()
-		_, err := installmanifest.ReadPinnedManifest(t.Context(), other, dir, noRepository)
+		_, _, err := installmanifest.ReadPinnedManifest(t.Context(), other, dir, noRepository)
 		require.ErrorContains(t, err, "digest is "+digest.FromBytes(raw).String()+", the management plane document pins")
 	})
 	t.Run("a reference that names no regular file", func(t *testing.T) {
-		_, err := installmanifest.ReadPinnedManifest(t.Context(), "file:./release@"+digest.FromBytes(raw).String(), dir, noRepository)
+		_, _, err := installmanifest.ReadPinnedManifest(t.Context(), "file:./release@"+digest.FromBytes(raw).String(), dir, noRepository)
 		require.ErrorContains(t, err, "must be a regular file")
-		_, err = installmanifest.ReadPinnedManifest(t.Context(), "file:./absent.yaml@"+digest.FromBytes(raw).String(), dir, noRepository)
+		_, _, err = installmanifest.ReadPinnedManifest(t.Context(), "file:./absent.yaml@"+digest.FromBytes(raw).String(), dir, noRepository)
 		require.ErrorIs(t, err, os.ErrNotExist)
 	})
 	t.Run("a manifest that the schema rejects", func(t *testing.T) {
 		raw := exampleManifest(t, "bootstrapInfraProvider: provisioned", "bootstrapInfraProvider: metal")
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "rejected.yaml"), raw, 0o600))
-		_, err := installmanifest.ReadPinnedManifest(t.Context(), "file:./rejected.yaml@"+digest.FromBytes(raw).String(), dir, noRepository)
+		_, _, err := installmanifest.ReadPinnedManifest(t.Context(), "file:./rejected.yaml@"+digest.FromBytes(raw).String(), dir, noRepository)
 		require.ErrorContains(t, err, "/spec/bootstrapInfraProvider")
 	})
 }
@@ -78,9 +79,9 @@ func TestReadPinnedManifestFromARegistry(t *testing.T) {
 		return store, nil
 	}
 
-	manifest, err := installmanifest.ReadPinnedManifest(t.Context(), "oci://"+repository+"@"+pin, t.TempDir(), open)
+	manifest, manifestDir, err := installmanifest.ReadPinnedManifest(t.Context(), "oci://"+repository+"@"+pin, t.TempDir(), open)
 	require.NoError(t, err)
 	require.Equal(t, "nvke", manifest.Metadata.Name)
 	require.Equal(t, "oci://172.26.0.1:5123/nvke/install-seed", manifest.Spec.SeedBundle.Location)
-	require.Empty(t, manifest.Dir)
+	require.Empty(t, manifestDir)
 }

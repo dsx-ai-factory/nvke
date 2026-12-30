@@ -78,8 +78,9 @@ func TestRegistryToKind(t *testing.T) {
 	raw, err := os.ReadFile(*installManifest)
 	require.NoError(t, err)
 	ref := "file:./" + filepath.Base(*installManifest) + "@" + digest.FromBytes(raw).String()
-	manifest, err := installmanifest.ReadPinnedManifest(ctx, ref, filepath.Dir(*installManifest), fetcher.OpenRepository)
+	manifest, manifestDir, err := installmanifest.ReadPinnedManifest(ctx, ref, filepath.Dir(*installManifest), fetcher.OpenRepository)
 	require.NoError(t, err)
+	fetcher.ManifestDir = manifestDir
 	seedSubject := strings.TrimPrefix(manifest.Spec.SeedBundle.Location, "oci://") + "@" + manifest.Spec.SeedBundle.Digest
 	var cosignOutput bytes.Buffer
 	_, err = fetcher.FetchBundles(ctx, manifest, io.MultiWriter(os.Stderr, &cosignOutput))
