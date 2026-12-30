@@ -118,11 +118,12 @@ func Inspect(ctx context.Context, r Runner, newLister credentials.ListerFactory,
 	ctx, cancel := context.WithTimeout(ctx, defaultTimeout)
 	defer cancel()
 
-	crds, err := establishedCRDs(ctx, r, kubeconfig)
+	kubectl := extcmd.Kubectl{Run: r.Run, Kubeconfig: kubeconfig}
+	crds, err := establishedCRDs(ctx, kubectl)
 	if err != nil {
 		return nil, err
 	}
-	deployments, err := managerDeployments(ctx, r, kubeconfig)
+	deployments, err := managerDeployments(ctx, kubectl)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +134,7 @@ func Inspect(ctx context.Context, r Runner, newLister credentials.ListerFactory,
 	all := providers.Supported()
 	out := make([]Status, 0, len(all))
 	for _, d := range all {
-		s := inspectOne(ctx, r, kubeconfig, d, crds, deployments)
+		s := inspectOne(ctx, kubectl, d, crds, deployments)
 		if d.Identity != nil && s.State != StateNotInstalled {
 			s.Credentials = assessCredentials(ctx, lister, d, s, crds, deployments, now)
 		}
@@ -182,8 +183,7 @@ func assessCredentials(
 
 func inspectOne(
 	ctx context.Context,
-	r Runner,
-	kubeconfig string,
+	kubectl extcmd.Kubectl,
 	d providers.Provider,
 	crds map[string]bool,
 	deployments []deployment,
@@ -217,7 +217,7 @@ func inspectOne(
 		return s
 	}
 
-	present, err := secretPresent(ctx, r, kubeconfig, ns, name)
+	present, err := secretPresent(ctx, kubectl.In(ns), name)
 	if err != nil {
 		s.State = StateUnknown
 		s.Detail = fmt.Sprintf("reading secret %s/%s: %s", ns, name, err)
@@ -339,8 +339,8 @@ func findManager(d providers.Provider, deployments []deployment) (deployment, bo
 // establishedCRDs returns the names of CRDs that are established and serving at
 // least one version. A CRD that exists but is terminating, or has no served
 // version, is not usable and is left out.
-func establishedCRDs(ctx context.Context, r Runner, kubeconfig string) (map[string]bool, error) {
-	out, err := extcmd.Kubectl{Run: r.Run, Kubeconfig: kubeconfig}.ListCRDs(ctx)
+func establishedCRDs(ctx context.Context, kubectl extcmd.Kubectl) (map[string]bool, error) {
+	out, err := kubectl.ListCRDs(ctx)
 	if err != nil {
 		return nil, clusterError("listing CRDs", err)
 	}
@@ -392,8 +392,8 @@ func establishedCRDs(ctx context.Context, r Runner, kubeconfig string) (map[stri
 // managerDeployments lists every Deployment in the cluster that carries an
 // app.kubernetes.io/name label, which is the set the providers' managers are
 // drawn from.
-func managerDeployments(ctx context.Context, r Runner, kubeconfig string) ([]deployment, error) {
-	out, err := extcmd.Kubectl{Run: r.Run, Kubeconfig: kubeconfig}.ListDeploymentsWithLabel(ctx, "app.kubernetes.io/name")
+func managerDeployments(ctx context.Context, kubectl extcmd.Kubectl) ([]deployment, error) {
+	out, err := kubectl.ListDeploymentsWithLabel(ctx, "app.kubernetes.io/name")
 	if err != nil {
 		return nil, clusterError("listing manager deployments", err)
 	}
@@ -466,8 +466,8 @@ func managerDeployments(ctx context.Context, r Runner, kubeconfig string) ([]dep
 
 // secretPresent reports whether the named Secret exists. --ignore-not-found
 // makes absence an empty success, so any error is a real failure to look.
-func secretPresent(ctx context.Context, r Runner, kubeconfig, namespace, name string) (bool, error) {
-	present, err := extcmd.Kubectl{Run: r.Run, Kubeconfig: kubeconfig, Namespace: namespace}.SecretExists(ctx, name)
+func secretPresent(ctx context.Context, kubectl extcmd.Kubectl, name string) (bool, error) {
+	present, err := kubectl.SecretExists(ctx, name)
 	if err != nil {
 		return false, firstLine(extcmd.OutputOf(err))
 	}
