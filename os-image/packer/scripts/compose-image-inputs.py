@@ -22,14 +22,14 @@ import tarfile
 import tempfile
 
 
-ARCHIVE_BINDINGS = ("calico", "kubeadm-distro", "ovn", "spire-agent", "doca-ovs", "nvke-node-sysconfig", "nvke-node-boot", "nvke-node-identity")
+# A surplus materials/calico from an older caller is never opened or staged.
+ARCHIVE_BINDINGS = ("kubeadm-distro", "ovn", "spire-agent", "doca-ovs", "nvke-node-sysconfig", "nvke-node-boot", "nvke-node-identity")
 MAX_ARCHIVE_MEMBERS = 16384
 MAX_PACKAGES = 16384
 MAX_PACKAGE_BYTES = 1 << 30
 MAX_TOTAL_PACKAGE_BYTES = 7 << 30
 MAX_ARCHIVE_BYTES = MAX_TOTAL_PACKAGE_BYTES + MAX_ARCHIVE_MEMBERS * 1024 + tarfile.RECORDSIZE
 AGENT_DEB = "nvke-agent.deb"
-CALICO_MANIFESTS_PREFIX = "nvke-cni-calico-manifests-"
 # The tools the composer and nvke-os publish run, and where to get each.
 TOOLS = {
     "nvke-os": "build it from os-image/cmd/nvke-os with CGO_ENABLED=0",
@@ -321,13 +321,6 @@ def main() -> None:
             if len(found) != 1:
                 raise SystemExit(f"image inputs must hold exactly one deb whose Package is {wanted}, "
                                  f"found: {', '.join(found) or 'none'}")
-        # Publish needs a manifests deb per Calico stream, but only one deb of each.
-        for wanted in sorted({package for package in packages.values() if package.startswith(CALICO_MANIFESTS_PREFIX)}):
-            found = matching(packages, packages, lambda package, wanted=wanted: package == wanted)
-            if len(found) > 1:
-                raise SystemExit(f"image inputs must hold at most one deb whose Package is {wanted}, "
-                                 f"found: {', '.join(found)}")
-
         packages_dir = pathlib.Path(__file__).resolve().parents[2] / "packages"
         # No timeout: a killed publish would leave its gpg-agent and private
         # key behind. Its stdout and stderr are the composer's.
@@ -339,6 +332,7 @@ def main() -> None:
                 "--version", args.version,
                 "--arch", args.architecture,
                 "--packages-dir", str(packages_dir),
+                "--without-calico",
             ],
             check=False,
             stdin=subprocess.DEVNULL,

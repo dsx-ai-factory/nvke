@@ -25,7 +25,6 @@ VERSION = "v1.2.3-4-gabcdef0"
 AGENT = "nvke-agent.deb"
 # (binding, member file name, Package) of each bound fixture deb.
 BOUND_DEBS = (
-    ("calico", "calico.deb", "calico"),
     ("kubeadm-distro", "kubeadm-distro.deb", "kubeadm"),
     ("ovn", "ovn.deb", "ovn-kubernetes"),
     ("spire-agent", "spire-agent_1.0_all.deb", "spire-agent"),
@@ -58,7 +57,8 @@ for name in sys.argv[3:]:
 # does, and otherwise writes a tree holding only a keyring, fresh each run.
 STUB_NVKE_OS = """
 import json, os, pathlib, sys
-options = dict(zip(sys.argv[2::2], sys.argv[3::2]))
+args = [arg for arg in sys.argv[2:] if arg != "--without-calico"]
+options = dict(zip(args[::2], args[1::2]))
 debs = sorted(pathlib.Path(options["--debs"]).iterdir())
 record = pathlib.Path(__file__).parent.parent / "publish.json"
 record.write_text(json.dumps({"argv": sys.argv[1:], "debs": {path.name: path.read_bytes().hex() for path in debs}}))
@@ -66,6 +66,9 @@ seen = {}
 for path in debs:
     text = path.read_text(encoding="utf-8", errors="replace")
     fields = dict(line.split(": ", 1) for line in text.splitlines() if ": " in line)
+    if "--without-calico" in sys.argv and fields.get("Package", "").startswith(("nvke-cni-calico-", "nke-cni-calico-")):
+        print("nvke-os: [NVKE-OS-E-INPUT] Calico excluded: " + fields["Package"], file=sys.stderr)
+        sys.exit(11)
     key = (fields.get("Package"), fields.get("Architecture"))
     if key in seen:
         print(f"nvke-os: [NVKE-OS-E-INPUT] publish cannot use its input: {seen[key]} and {path.name} "
@@ -182,10 +185,11 @@ class ComposeImageInputsTest(unittest.TestCase):
         self.assertEqual(names, {".", "debs", "debs/nvke-archive-keyring.gpg", *(name for name, _ in SOURCE_FILES)})
         record = json.loads(self.record.read_text())
         argv = record["argv"]
-        options = dict(zip(argv[1::2], argv[2::2]))
+        self.assertEqual(argv[-1], "--without-calico")
+        options = dict(zip(argv[1:-1:2], argv[2:-1:2]))
         self.assertEqual(argv[0], "publish")
-        # Every flag but the five, the stream flags among them, is absent.
-        self.assertEqual(len(argv), 11, argv)
+        # Five valued flags and the Calico exclusion; no stream overrides.
+        self.assertEqual(len(argv), 12, argv)
         self.assertEqual(set(options), {"--debs", "--out", "--version", "--arch", "--packages-dir"})
         self.assertEqual(options["--version"], VERSION)
         self.assertEqual(options["--arch"], architecture)
@@ -247,8 +251,8 @@ class ComposeImageInputsTest(unittest.TestCase):
         self.assertEqual(archive_shape(outputs[0]), archive_shape(outputs[1]))
 
     def test_publish_refusal_fails_without_output(self):
-        write_package_archive(self.materials / "calico", ("calico-1.deb", control("calico")),
-                              ("calico-2.deb", control("calico")))
+        write_package_archive(self.materials / "kubeadm-distro", ("duplicate-1.deb", control("duplicate")),
+                              ("duplicate-2.deb", control("duplicate")))
         for existing in (False, True):
             with self.subTest(existing=existing):
                 output = self.root / "refused.tar"
@@ -256,7 +260,7 @@ class ComposeImageInputsTest(unittest.TestCase):
                     output.write_bytes(b"prior output")
                 result = self.run_compose(output)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("[NVKE-OS-E-INPUT] publish cannot use its input: calico-1.deb and calico-2.deb",
+                self.assertIn("[NVKE-OS-E-INPUT] publish cannot use its input: duplicate-1.deb and duplicate-2.deb",
                               result.stderr)
                 self.assertIn("nvke-os publish failed with exit status 11", result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
@@ -266,8 +270,39 @@ class ComposeImageInputsTest(unittest.TestCase):
                     self.assertFalse(output.exists())
                 self.assertFalse(list(self.root.glob(".image-inputs.*")))
 
+    def test_surplus_calico_is_never_opened(self):
+        # Any attempt to validate or stage these surplus inputs would fail.
+        surplus = self.materials / "calico"
+        for kind in ("invalid", "fifo", "symlink"):
+            with self.subTest(kind=kind):
+                if kind == "invalid":
+                    surplus.write_bytes(b"not an archive")
+                elif kind == "fifo":
+                    os.mkfifo(surplus)
+                else:
+                    surplus.symlink_to(self.materials / "absent")
+                output = self.root / "surplus.tar"
+                result = self.run_compose(output)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_published(output, control("nvke-agent"))
+                surplus.unlink()
+
+    def test_calico_in_consumed_binding_reaches_publish_and_is_rejected(self):
+        for package in ("nvke-cni-calico-images-3.30.1", "nvke-cni-calico-manifests-3.30.1",
+                        "nke-cni-calico-images-3.30.1", "nke-cni-calico-manifests-3.30.1"):
+            with self.subTest(package=package):
+                write_package_archive(self.materials / "ovn", ("innocent.deb", control(package)))
+                output = self.root / "injected.tar"
+                result = self.run_compose(output)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Calico excluded: " + package, result.stderr)
+                record = json.loads(self.record.read_text())
+                self.assertIn("--without-calico", record["argv"])
+                self.assertEqual(record["debs"]["innocent.deb"], control(package).hex())
+                self.assertFalse(output.exists())
+
     def test_rejects_duplicate_package_names(self):
-        for name in ("calico.deb", AGENT):
+        for name in ("kubeadm-distro.deb", AGENT):
             with self.subTest(name=name):
                 write_package_archive(self.materials / "ovn", (name, control("ovn-kubernetes")))
                 result = self.run_compose(self.root / "duplicate.tar")
@@ -310,7 +345,7 @@ class ComposeImageInputsTest(unittest.TestCase):
                 stage.mkdir()
                 try:
                     with self.assertRaisesRegex(SystemExit, expected):
-                        module.stage_archive_debs(self.materials / "calico", stage, set(), total)
+                        module.stage_archive_debs(self.materials / "kubeadm-distro", stage, set(), total)
                     self.assertEqual(list(stage.iterdir()), [])
                 finally:
                     setattr(module, limit, previous)
@@ -322,8 +357,8 @@ class ComposeImageInputsTest(unittest.TestCase):
         stage.mkdir()
         names = {AGENT}
         with patch.object(module, "MAX_PACKAGES", 1):
-            module.stage_archive_debs(self.materials / "calico", stage, names, 0)
-        self.assertEqual(names, {AGENT, "calico.deb"})
+            module.stage_archive_debs(self.materials / "kubeadm-distro", stage, names, 0)
+        self.assertEqual(names, {AGENT, "kubeadm-distro.deb"})
         with patch.object(module, "MAX_PACKAGES", 1), self.assertRaisesRegex(SystemExit, "package count budget"):
             module.stage_archive_debs(self.materials / "ovn", stage, names, 0)
 
@@ -543,7 +578,6 @@ class ComposeImageInputsTest(unittest.TestCase):
     def test_checks_cardinality_by_package(self):
         spire_binding = "the spire-agent binding must hold exactly one deb whose Package is spire-agent, found:"
         spire_inputs = "image inputs must hold exactly one deb whose Package is spire-agent, found:"
-        calico = "image inputs must hold at most one deb whose Package is nvke-cni-calico-manifests-3.30, found:"
         by_name_cases = []
         for binding, file, package in BOUND_DEBS:
             if package not in INSTALLED_BY_NAME:
@@ -570,13 +604,6 @@ class ComposeImageInputsTest(unittest.TestCase):
             ("spire-agent file name in another binding", "ovn",
              (("spire-agent_2.0_all.deb", "ovn-kubernetes"),), None),
             *by_name_cases,
-            ("calico manifests of two streams", "calico",
-             (("a.deb", "nvke-cni-calico-manifests-3.29"), ("b.deb", "nvke-cni-calico-manifests-3.30")), None),
-            ("two debs of one calico manifests", "calico",
-             (("a.deb", "nvke-cni-calico-manifests-3.30"), ("b.deb", "nvke-cni-calico-manifests-3.30")),
-             f"{calico} nvke-cni-calico-manifests-3.30 in a.deb, nvke-cni-calico-manifests-3.30 in b.deb"),
-            ("calico manifests file names, other Packages", "calico",
-             (("nvke-cni-calico-manifests-1.deb", "calico-a"), ("nvke-cni-calico-manifests-2.deb", "calico-b")), None),
         ):
             with self.subTest(name=name):
                 original = (self.materials / binding).read_bytes()

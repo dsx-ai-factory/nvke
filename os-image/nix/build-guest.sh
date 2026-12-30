@@ -7,7 +7,7 @@ set -euo pipefail
 # builder through the package-build devShell.
 # OCI_BIN: both guests build cni-ovn's image with podman, not docker.
 export SOURCE_ROOT="$REPO_ROOT" NKE_BUILD_IN_PLACE=1 CC=nke-ubuntu-cc OCI_BIN=podman
-for package in kubeadm-distro cni-calico cni-ovn spire-agent doca-ovs nvke-node-sysconfig nvke-node-boot nvke-node-identity; do
+for package in kubeadm-distro cni-ovn spire-agent doca-ovs nvke-node-sysconfig nvke-node-boot nvke-node-identity; do
   # /root/.cache in the package VM; the build user's own cache in the stock builder.
   cache=$HOME/.cache/nke-packages/$package
   for directory in bin dist; do

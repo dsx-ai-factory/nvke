@@ -97,7 +97,7 @@ version=${VERSION:-$(git -C "$repo" describe --tags --always --dirty --match 'v*
 {
   printf 'export ARCH=%q ARTIFACTS_DIR=%q REPO_ROOT=%q VERSION=%q\n' \
     "$arch" "$work/artifacts" "$work/src" "${version}"
-  for name in K8S_VERSIONS CALICO_VERSIONS OVN_STREAMS NGC_API_KEY SPIRE_VERSION TPM_PLUGIN_VERSION \
+  for name in K8S_VERSIONS OVN_STREAMS NGC_API_KEY SPIRE_VERSION TPM_PLUGIN_VERSION \
     NKE_TARGET_UBUNTU_SERIES DOCA_VERSION IMDS_AGENT_FILE IMDS_AGENT_SHA256 IMDS_AGENT_ARCH; do
     if [[ -n "${!name+x}" ]]; then printf 'export %s=%q\n' "$name" "${!name}"; fi
   done

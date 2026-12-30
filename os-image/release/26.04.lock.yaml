@@ -6,15 +6,13 @@ kind: Lock
 metadata:
   name: nvke-node
   series: resolute
-  spec: "sha256:373164486fbdd3d1689cb15a5a25b1b85cdfac318ca0831dc548b065ba46f108"
+  spec: "sha256:3ef1e22bbba3a500ef0049651657def5e1da8f409785bd4aa549c40d14a91f28"
   resolver: {name: apt, version: "3.2.1", image: "docker.io/library/ubuntu@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"}
 inputs:
   ubuntu:
     archive: "https://snapshot.ubuntu.com/ubuntu"
     snapshot: "20261119T000000Z"
   locks:
-    - {path: os-image/packages/cni-calico/lock/amd64/v3.30.1.lock, sha256: "e8c2a1b9ecd165bf99d183629629a955e5e6b065f2cf6caf9e954f937f5d3c28"}
-    - {path: os-image/packages/cni-calico/lock/arm64/v3.30.1.lock, sha256: "4891a69698a4f921114d76a3db883ae8b750caa69d2cbb3608724186ed295d45"}
     - {path: os-image/packages/cni-ovn/lock/amd64/2.4.2.lock, sha256: "da1918806efc317cf9537e3616ffe2dae9f51b8b9b44e1bbd3e40686bf34c289"}
     - {path: os-image/packages/cni-ovn/lock/arm64/2.4.2.lock, sha256: "56d4a8e8c215bd8da2ea2455415cfb7037d17bce23b1ed1550494632dffa36d7"}
     - {path: os-image/packages/doca-ovs/lock/3.5.0.lock, sha256: "21dd97a9e31e408a248b12d0e17c93ff9e7dda70092e3ef961ca593d58be5594"}
@@ -560,8 +558,6 @@ packages:
     - {name: ntfs-3g, arch: amd64, version: "1:2022.10.3-5ubuntu1.1", origin: ubuntu, size: 411194, sha256: "7a02c9f13b08953f98cc326eef70c7b9b517a1d1a4d3bfc74f5752c80880a153", filename: pool/main/n/ntfs-3g/ntfs-3g_2022.10.3-5ubuntu1.1_amd64.deb}
     - {name: numactl, arch: amd64, version: "2.0.19-1build1", origin: ubuntu, size: 38854, sha256: "d87694541ae8dd21823fad563198633d1dedbb430157db7984eca4b4490599c0", filename: pool/main/n/numactl/numactl_2.0.19-1build1_amd64.deb}
     - {name: nvke-agent, arch: amd64, origin: local/nvke}
-    - {name: nvke-cni-calico-images-3.30.1, arch: amd64, version: "1", origin: lock/cni-calico, component: kubernetes, stream: calico/3.30.1}
-    - {name: nvke-cni-calico-manifests-3.30.1, arch: amd64, version: "1", origin: lock/cni-calico}
     - {name: nvke-cni-ovn-charts-2.4.2, arch: amd64, version: "1", origin: lock/cni-ovn, component: kubernetes, stream: ovn/2.4.2}
     - {name: nvke-cni-ovn-images-2.4.2, arch: amd64, version: "1", origin: lock/cni-ovn, component: kubernetes, stream: ovn/2.4.2}
     - {name: nvke-kubeadm-distro-1.35.12, arch: amd64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.35.12}
@@ -1322,8 +1318,6 @@ packages:
     - {name: ntfs-3g, arch: arm64, version: "1:2022.10.3-5ubuntu1.1", origin: ubuntu, size: 397548, sha256: "09b74a54564acfd6d48611e069f6574e49f09f7682d7c171023a1a478a4a10ff", filename: pool/main/n/ntfs-3g/ntfs-3g_2022.10.3-5ubuntu1.1_arm64.deb}
     - {name: numactl, arch: arm64, version: "2.0.19-1build1", origin: ubuntu, size: 39030, sha256: "4971c717b0a07541f63ea0d1b6aa20a93bc978dc0430d374129fae001a82334f", filename: pool/main/n/numactl/numactl_2.0.19-1build1_arm64.deb}
     - {name: nvke-agent, arch: arm64, origin: local/nvke}
-    - {name: nvke-cni-calico-images-3.30.1, arch: arm64, version: "1", origin: lock/cni-calico, component: kubernetes, stream: calico/3.30.1}
-    - {name: nvke-cni-calico-manifests-3.30.1, arch: arm64, version: "1", origin: lock/cni-calico}
     - {name: nvke-cni-ovn-charts-2.4.2, arch: arm64, version: "1", origin: lock/cni-ovn, component: kubernetes, stream: ovn/2.4.2}
     - {name: nvke-cni-ovn-images-2.4.2, arch: arm64, version: "1", origin: lock/cni-ovn, component: kubernetes, stream: ovn/2.4.2}
     - {name: nvke-kubeadm-distro-1.35.12, arch: arm64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.35.12}

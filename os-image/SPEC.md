@@ -4,8 +4,9 @@
 
 This is the contract an OS image must satisfy for NVKE to manage a node.
 It is **not** a cluster-ready Kubernetes image: kubeadm and GPU drivers are
-installed later through `nvke-agent`. The image includes the Calico manifests
-package used during bootstrap.
+installed later through `nvke-agent`. The image supports OVN-Kubernetes only.
+It contains no Calico packages, manifests or images, and its local catalog
+offers no Calico packages.
 
 The in-tree Packer recipe (`packer/`) is one implementation of this contract,
 not the only allowed one.
@@ -25,7 +26,7 @@ not the only allowed one.
 | Node attestor | Whichever the instance can use, chosen on first boot: join-token (`NodeAttestor "join_token"`) when cloud-init supplied `SPIRE_JOIN_TOKEN`, TPM (`NodeAttestor "tpm"`, via `/usr/local/lib/spire-agent/tpm_attestor_agent`) otherwise. A site cluster attests its nodes by TPM and mints no join token, so an image that could only do join-token could not join one. This is separate from the FDE variant's use of TPM to seal the disk-encryption key. |
 | Optional IMDS node attestor | When supplied as a verified build input, the `spire-agent` package owns `/usr/local/lib/spire-agent/dsx-imds-node-attestor-agent` at mode 0755. CAPI/LaunchLayer may explicitly select `dsx_imds`; the service fails clearly if that selection lacks the binary, without fallback. Installing it does not change the default attestor. |
 | TPM identity tool | `/usr/local/bin/get_tpm_pubhash` for the image architecture. |
-| Calico manifests | An `nvke-cni-calico-manifests` Debian package is installed. |
+| CNI catalog | Kubernetes and OVN-Kubernetes debs are cached for cluster creation. No Calico package is installed or included in the catalog or cached payload. |
 | Open vSwitch | NVIDIA's DOCA build, `doca-openvswitch-switch`, in kernel mode, installed at bake time from debs pinned by [`packages/doca-ovs/`](packages/doca-ovs/). It replaces Ubuntu's `openvswitch-switch` and keeps its units. DOCA's `ovs-exporter.service`, an unauthenticated metrics endpoint on TCP 6103, is **masked**, by a link the `nvke-node-sysconfig` package owns. |
 | etcd data directory | `/var/lib/etcd` exists at mode `0700`, owned by a system `etcd` user and group. The `nvke-node-sysconfig` package declares both (`sysusers.d` and `tmpfiles.d`), creates them at install, and `systemd-tmpfiles` corrects the directory's owner and mode again at every boot, without touching what is inside; the package never removes either. kubeadm reuses the directory rather than creating its own `root:root` one, which is what CIS 1.1.12 checks. etcd itself still runs as root from `registry.k8s.io/etcd` as a static pod, so this changes what the node reports, not what etcd can do. |
 | `multipathd` | **Masked** — both `multipathd.service` and its socket, by links the `nvke-node-sysconfig` package owns. Ubuntu Server's installer leaves multipathd enabled, and with no blacklist it claims Longhorn's iSCSI-exported volumes (they present as `IET,VIRTUAL-DISK`) through device-mapper: `mkfs` then fails with `is apparently in use by the system; will not make a filesystem here` and newly provisioned volumes never format. No NVKE node boots from a multipath-backed disk, so nothing depends on it. Matches `node-images`' `packages` role, which disables the same unit. |
@@ -73,27 +74,8 @@ How the values are applied:
 The `nvke-node-sysconfig` package ships these files and the image build installs
 it. Nodes built from another image do not have them.
 
-The image cannot know which CNI a node will run, so the value it sets is the
-same for both; what happens next depends on whether the cluster runs
-kube-proxy:
-
-| CNI | kube-proxy | Effective `nf_conntrack_max` |
-|---|---|---|
-| OVN-Kubernetes | Not deployed | 600000, from `conntrack-tune.service` |
-| Calico | Deployed | `max(32768 × logical CPUs, 131072)`, from kube-proxy's defaults; from Kubernetes 1.36, 1048576 on nodes with more than 32 logical CPUs |
-
-kube-proxy computes its own limit from the node's CPU count (not RAM) and
-writes it every time it starts. Through Kubernetes 1.37 it writes that value
-even when it is lower than the current one, so on Calico nodes with 18 or
-fewer logical CPUs it replaces the image's 600000 with less (262144 on an
-8-CPU node), and nodes with 19 or more get more. The 600000 floor therefore
-holds only on OVN-Kubernetes clusters. kube-proxy leaves TIME_WAIT alone.
-
-Anything that re-applies `sysctl.d` after kube-proxy starts, such as the
-`sysctl --system` in `nvke-kubeadm-distro`'s postinst on a Kubernetes version
-change, sets `nf_conntrack_max` back to the image's value until kube-proxy
-next restarts. On Calico nodes with 18 or fewer CPUs that is a raise; on
-nodes with 19 or more it is a reduction.
+OVN-Kubernetes runs without kube-proxy, so `conntrack-tune.service` supplies
+these limits without a later kube-proxy override.
 
 ## Must not bake (instance identity)
 

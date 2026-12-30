@@ -622,6 +622,8 @@ func TestCollectWithoutCalico(t *testing.T) {
 					{"unlocked", catalog.Streams{WithoutCalico: true}, append(slices.Clone(good), catalog.Deb{Path: "stray", Package: "nvke-cni-ovn-images-99", Architecture: arch}), catalog.ErrUnlocked},
 					{"wrong architecture", catalog.Streams{WithoutCalico: true}, append(without(good, good[0].Package), catalog.Deb{Path: "wrong", Package: good[0].Package, Architecture: "all"}), catalog.ErrArchitecture},
 					{"misleading Calico filename", catalog.Streams{WithoutCalico: true}, append(slices.Clone(good), catalog.Deb{Path: "innocent.deb", Package: "nvke-cni-calico-images-0.81.1", Architecture: arch}), catalog.ErrUnlocked},
+					{"legacy Calico images", catalog.Streams{WithoutCalico: true}, append(slices.Clone(good), catalog.Deb{Path: "innocent.deb", Package: "nke-cni-calico-images-0.81.1", Architecture: arch}), catalog.ErrUnlocked},
+					{"legacy Calico manifests", catalog.Streams{WithoutCalico: true}, append(slices.Clone(good), catalog.Deb{Path: "innocent.deb", Package: "nke-cni-calico-manifests-0.81.1", Architecture: arch}), catalog.ErrUnlocked},
 					{"conflicting streams", catalog.Streams{WithoutCalico: true, Calico: []string{"0.81.1"}}, good, errors.New("conflict")},
 				}
 				if !retained {

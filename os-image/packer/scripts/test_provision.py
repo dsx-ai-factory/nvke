@@ -456,10 +456,8 @@ def stanza(package, version, arch="amd64", **fields):
 
 
 MAIN = [stanza("spire-agent", "1.13.0"),
-        stanza("nvke-agent", "1.2.3-1"),
-        stanza("nvke-cni-calico-manifests-3.30.2", "3.30.2", Depends="nvke-agent")]
+        stanza("nvke-agent", "1.2.3-1")]
 KUBERNETES = [stanza("nvke-kubeadm-distro-1.36.3", "1.36.3-1", Provides="nvke-kubeadm-distro, nke-kubeadm-distro-1.36.3"),
-              stanza("nvke-cni-calico-images-3.30.2", "3.30.2"),
               stanza("nvke-kubeadm-distro", "1"),  # the virtual name is no stream
               stanza("nvke-kubeadm-distro-1.35.3", "1.35.3-1", Provides="nvke-kubeadm-distro, nke-kubeadm-distro-1.35.3")]
 AMD64_EXPECTATIONS = "1.2.3-1\nnvke-kubeadm-distro-1.35.3 nvke-kubeadm-distro-1.36.3\n"
@@ -517,7 +515,7 @@ class PublishedExpectationsTest(unittest.TestCase):
             "no Packages for the image's architecture": lambda repo: self.publish(repo, "arm64", MAIN, KUBERNETES),
             "two nvke-agent stanzas": lambda repo: self.tree(repo, main=MAIN + [stanza("nvke-agent", "1.2.3-2")]),
             "no nvke-agent": lambda repo: self.tree(repo, main=MAIN[:1]),
-            "no stream": lambda repo: self.tree(repo, kubernetes=KUBERNETES[1:3]),
+            "no stream": lambda repo: self.tree(repo, kubernetes=[stanza("nvke-kubeadm-distro", "1")]),
         }
         for name, make in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:

@@ -44,7 +44,6 @@ func TestComposer(t *testing.T) {
 	c.CopyIn(t, hostFiles, osImage+"/files")
 
 	bindings := map[string][]string{
-		"calico":         l.calico,
 		"kubeadm-distro": packages(l.streams),
 		"ovn":            l.ovn,
 		"spire-agent":    {"spire-agent"},
@@ -55,7 +54,7 @@ func TestComposer(t *testing.T) {
 		"nvke-node-identity":  {"nvke-node-identity"},
 	}
 	debs := buildDebs(t, c, slices.Concat(mainFixtures, []string{"nvke-node-sysconfig", "nvke-node-boot"},
-		packages(l.streams), l.calico, l.ovn)...)
+		packages(l.streams), l.ovn)...)
 	c.MustExec(t, "mkdir", "-p", materials)
 	c.MustExec(t, "cp", debs["nvke-agent"], materials+"/agent")
 	for binding, pkgs := range bindings {
@@ -67,6 +66,8 @@ func TestComposer(t *testing.T) {
 		c.MustExec(t, args...)
 	}
 
+	// Surplus input from an older caller must never be opened, even a FIFO.
+	c.MustExec(t, "mkfifo", materials+"/calico")
 	r := c.Exec(t, "python3", osImage+"/packer/scripts/compose-image-inputs.py",
 		"--materials-dir", materials, "--source-files-dir", osImage+"/files", "--output", output,
 		"--source-date-epoch", "315532800", "--architecture", arch, "--version", imageVersion)
@@ -81,6 +82,7 @@ func TestComposer(t *testing.T) {
 	}
 
 	repo := extracted + "/debs"
+	assert.NotContains(t, c.MustExec(t, "find", repo, "-type", "f"), "calico")
 	c.MustExec(t, "sh", "-c", `rm -rf /etc/apt/sources.list /etc/apt/sources.list.d/* /var/lib/apt/lists/* &&
 mkdir -p /etc/apt/sources.list.d && printf '%s\n' "$1" >/etc/apt/sources.list.d/nvke.list`, "sh",
 		"deb [signed-by="+repo+"/nvke-archive-keyring.gpg] file:"+repo+" "+suite+" main kubernetes")
@@ -91,5 +93,26 @@ mkdir -p /etc/apt/sources.list.d && printf '%s\n' "$1" >/etc/apt/sources.list.d/
 	for _, pkg := range []string{"nvke-agent", l.streams[0].pkg} {
 		r := c.Exec(t, "apt-get", "install", "--simulate", pkg)
 		assert.Equal(t, 0, r.Code, "apt-get install --simulate %s: %s", pkg, logs(r))
+	}
+	// A valid deb hidden under an innocent transport filename in a consumed
+	// binding must reach the real publisher's control-field rejection.
+	for _, pkg := range []string{
+		"nvke-cni-calico-images-3.30.1", "nvke-cni-calico-manifests-3.30.1",
+		"nke-cni-calico-images-3.30.1", "nke-cni-calico-manifests-3.30.1",
+	} {
+		deb := buildDebs(t, c, pkg)[pkg]
+		c.MustExec(t, "cp", deb, path.Dir(deb)+"/innocent.deb")
+		args := []string{"tar", "--format=ustar", "-cf", materials + "/ovn", "-C", path.Dir(deb), "innocent.deb"}
+		for _, ovn := range l.ovn {
+			args = append(args, path.Base(debs[ovn]))
+		}
+		c.MustExec(t, args...)
+		rejectedOutput := output + ".rejected-" + pkg
+		rejected := c.Exec(t, "python3", osImage+"/packer/scripts/compose-image-inputs.py",
+			"--materials-dir", materials, "--source-files-dir", osImage+"/files", "--output", rejectedOutput,
+			"--source-date-epoch", "315532800", "--architecture", arch, "--version", imageVersion)
+		assert.NotEqual(t, 0, rejected.Code, logs(rejected))
+		assert.Contains(t, rejected.Stderr, "Calico excluded: "+pkg)
+		assert.NotEqual(t, 0, c.Exec(t, "test", "-e", rejectedOutput).Code)
 	}
 }

@@ -13,8 +13,6 @@ inputs:
     archive: "https://snapshot.ubuntu.com/ubuntu"
     snapshot: "20261119T000000Z"
   locks:
-    - {path: os-image/packages/cni-calico/lock/amd64/v3.30.1.lock, sha256: "e8c2a1b9ecd165bf99d183629629a955e5e6b065f2cf6caf9e954f937f5d3c28"}
-    - {path: os-image/packages/cni-calico/lock/arm64/v3.30.1.lock, sha256: "4891a69698a4f921114d76a3db883ae8b750caa69d2cbb3608724186ed295d45"}
     - {path: os-image/packages/cni-ovn/lock/amd64/2.4.2.lock, sha256: "da1918806efc317cf9537e3616ffe2dae9f51b8b9b44e1bbd3e40686bf34c289"}
     - {path: os-image/packages/cni-ovn/lock/arm64/2.4.2.lock, sha256: "56d4a8e8c215bd8da2ea2455415cfb7037d17bce23b1ed1550494632dffa36d7"}
     - {path: os-image/packages/doca-ovs/lock/3.5.0.lock, sha256: "21dd97a9e31e408a248b12d0e17c93ff9e7dda70092e3ef961ca593d58be5594"}
@@ -37,8 +35,6 @@ packages:
     - {name: linux-image-nvidia, arch: amd64, version: "7.0.0-1025.26", origin: ubuntu, size: 3012, sha256: "25e2dee63ccec498cbc788a37131ede63341ab89e6c1e4e128b88db200d1263b", filename: pool/main/l/linux-meta-nvidia/linux-image-nvidia_7.0.0-1025.26_amd64.deb}
     - {name: lvm2, arch: amd64, version: "2.03.31-2ubuntu3", origin: ubuntu, size: 1247112, sha256: "d45e54e0a8dd46ec2a695f0cb75e81b07335c180e958e8a5bb37f060b3428b99", filename: pool/main/l/lvm2/lvm2_2.03.31-2ubuntu3_amd64.deb}
     - {name: nvke-agent, arch: amd64, origin: local/nvke}
-    - {name: nvke-cni-calico-images-3.30.1, arch: amd64, version: "1", origin: lock/cni-calico, component: kubernetes, stream: calico/3.30.1}
-    - {name: nvke-cni-calico-manifests-3.30.1, arch: amd64, version: "1", origin: lock/cni-calico}
     - {name: nvke-cni-ovn-images-2.4.2, arch: amd64, version: "1", origin: lock/cni-ovn, component: kubernetes, stream: ovn/2.4.2}
     - {name: nvke-kubeadm-distro-1.35.3, arch: amd64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.35.3}
     - {name: nvke-kubeadm-distro-1.36.3, arch: amd64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.36.3}
@@ -59,8 +55,6 @@ packages:
     - {name: linux-image-nvidia-64k-hwe-26.04, arch: arm64, version: "7.0.0-2024.25", origin: ubuntu, size: 2960, sha256: "bfc4bd9c820f89d4e51e9516b49cb6c7f24fe5475c73d7c5e558238c7bec4ff1", filename: pool/main/l/linux-meta-nvidia-bos/linux-image-nvidia-64k-hwe-26.04_7.0.0-2024.25_arm64.deb}
     - {name: lvm2, arch: arm64, version: "2.03.31-2ubuntu3", origin: ubuntu, size: 1161940, sha256: "1b37d7a8dd64c8b6dd8e419ce59d1e988330b7e43b024b56aba094acb04ae351", filename: pool/main/l/lvm2/lvm2_2.03.31-2ubuntu3_arm64.deb}
     - {name: nvke-agent, arch: arm64, origin: local/nvke}
-    - {name: nvke-cni-calico-images-3.30.1, arch: arm64, version: "1", origin: lock/cni-calico, component: kubernetes, stream: calico/3.30.1}
-    - {name: nvke-cni-calico-manifests-3.30.1, arch: arm64, version: "1", origin: lock/cni-calico}
     - {name: nvke-cni-ovn-images-2.4.2, arch: arm64, version: "1", origin: lock/cni-ovn, component: kubernetes, stream: ovn/2.4.2}
     - {name: nvke-kubeadm-distro-1.35.3, arch: arm64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.35.3}
     - {name: nvke-kubeadm-distro-1.36.3, arch: arm64, version: "2", origin: lock/kubeadm-distro, component: kubernetes, stream: kubernetes/1.36.3}

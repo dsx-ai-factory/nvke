@@ -17,20 +17,19 @@ SCRIPT = Path(__file__).resolve().with_name("fetch-artifacts.sh")
 CHECKOUT = SCRIPT.parents[3]
 BASH = shutil.which("bash")
 ARCHES = ("amd64", "arm64")
-PACKAGES = ("kubeadm-distro", "cni-calico", "cni-ovn", "spire-agent", "doca-ovs", "nvke-node-sysconfig", "nvke-node-boot",
+PACKAGES = ("kubeadm-distro", "cni-ovn", "spire-agent", "doca-ovs", "nvke-node-sysconfig", "nvke-node-boot",
             "nvke-node-identity")
 # The packages built for every architecture at once, so given no ARCH.
 ARCHITECTURE_INDEPENDENT = ("nvke-node-sysconfig", "nvke-node-boot", "nvke-node-identity")
 # Each optional override, a value for it, and the package build it belongs to.
 OVERRIDES = {
     "K8S_VERSIONS": ("1.34 1.35", "kubeadm-distro"),
-    "CALICO_VERSIONS": ("3.31", "cni-calico"),
     "OVN_STREAMS": ("1.2", "cni-ovn"),
     "SPIRE_VERSION": ("1.14.0", "spire-agent"),
     "TPM_PLUGIN_VERSION": ("1.10.0", "spire-agent"),
     "DOCA_VERSION": ("3.2.0", "doca-ovs"),
 }
-STREAM_FLAGS = {"K8S_VERSIONS": "--k8s-versions", "CALICO_VERSIONS": "--calico-versions", "OVN_STREAMS": "--ovn-streams"}
+STREAM_FLAGS = {"K8S_VERSIONS": "--k8s-versions", "OVN_STREAMS": "--ovn-streams"}
 # The files staged beside debs/, with the mode provision.sh relies on.
 STAGED = {
     "00-dhcp-all.yaml": 0o644,
@@ -80,7 +79,8 @@ shutil.copy(os.environ["STUB_NVKE_OS"], args[args.index("-o") + 1])
 # makes it refuse as though --out had appeared during the run.
 NVKE_OS = RECORD + '''
 args = sys.argv[1:]
-options = dict(zip(args[1::2], args[2::2]))
+valued = [arg for arg in args[1:] if arg != "--without-calico"]
+options = dict(zip(valued[::2], valued[1::2]))
 if args[0] == "render":
     record("nvke-os")
     Path(options["--out"]).mkdir()
@@ -109,7 +109,8 @@ def executable(path, text):
 
 def options(call):
     """Return nvke-os publish's flags and their values."""
-    return dict(zip(call["argv"][1::2], call["argv"][2::2]))
+    args = [arg for arg in call["argv"][1:] if arg != "--without-calico"]
+    return dict(zip(args[::2], args[1::2]))
 
 
 class Run:
@@ -218,6 +219,8 @@ class FetchArtifactsTest(unittest.TestCase):
                     publish = run.calls("nvke-os")[-1]
                     flags = options(publish)
                     self.assertEqual(publish["argv"][0], "publish")
+                    self.assertIn("--without-calico", publish["argv"])
+                    self.assertNotIn("--calico-versions", publish["argv"])
                     self.assertEqual({name for name in publish["debs"] if name.endswith(".deb")},
                                      {"nvke-agent.deb", *(package + ".deb" for package in PACKAGES)})
                     self.assertEqual(flags["--out"], str(artifacts / "debs"))
@@ -248,6 +251,15 @@ class FetchArtifactsTest(unittest.TestCase):
                         self.assertEqual(staged.read_bytes(), (CHECKOUT / "os-image/files" / name).read_bytes(), name)
                     self.assertFalse(Path(flags["--debs"]).exists())
 
+    def test_legacy_calico_override_is_ignored(self):
+        run = self.fetch("arm64", VERSION="v1.2.3", CALICO_VERSIONS="3.30.1")
+        self.assertEqual(run.result.returncode, 0, run.result.stderr)
+        self.assertNotIn("cni-calico", run.builds())
+        publish = run.calls("nvke-os")[-1]
+        self.assertIn("--without-calico", publish["argv"])
+        self.assertNotIn("--calico-versions", publish["argv"])
+        self.assertFalse(any("calico" in deb for deb in publish["debs"]))
+
     def test_publish_locked_renders_and_publishes_the_lock(self):
         for arch in ARCHES:
             with self.subTest(arch=arch):
@@ -261,6 +273,7 @@ class FetchArtifactsTest(unittest.TestCase):
                 self.assertEqual(given["--nfpm"], str(CHECKOUT / "os-image/bin/nfpm-v9.9.9/nfpm"))
                 self.assertIn("nvke-node-base_1_all.deb", publish["debs"])
                 flags = options(publish)
+                self.assertIn("--without-calico", publish["argv"])
                 self.assertEqual(flags["--lock"], str(CHECKOUT / "os-image/release/26.04.lock.yaml"))
                 self.assertEqual(flags["--cache"], "/cache")
                 # One list of roots per layout, staged for provision.sh.

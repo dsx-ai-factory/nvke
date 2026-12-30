@@ -51,8 +51,10 @@ type Streams struct {
 	WithoutCalico bool
 }
 
-// IsCalico reports whether a Package belongs to the Calico catalog.
-func IsCalico(name string) bool { return strings.HasPrefix(name, calico.prefix) }
+// IsCalico reports whether a Package uses a current or legacy Calico catalog name.
+func IsCalico(name string) bool {
+	return strings.HasPrefix(name, calico.prefix) || strings.HasPrefix(name, "nke-cni-calico-")
+}
 
 // Deb is a built deb: its file and the Package and Architecture control
 // fields the caller read from it.

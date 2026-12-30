@@ -28,7 +28,7 @@ SSH = '''#!/bin/sh
 case "$2" in
   true) test -s "$TEST_ROOT/vm.pid" ;;
   poweroff) kill "$(cat "$TEST_ROOT/vm.pid")" ;;
-  'bash -s') cat >/dev/null ;;
+  'bash -s') cat >"$TEST_ROOT/guest-input.sh" ;;
 esac
 '''
 
@@ -132,6 +132,16 @@ class PackageVMDriverTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         # debs/stale.deb is gone: debs/ is the guest's.
         self.assertEqual(files(self.output), guest_output | CALLER)
+
+    def test_forwards_ovn_and_kubernetes_overrides_but_not_calico(self):
+        self.env.update(K8S_VERSIONS="1.37.4", OVN_STREAMS="2.4.2", CALICO_VERSIONS="3.30.1")
+        result = self.run_driver(RETURNED | {KEYRING: "keyring"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        guest = (self.root / "guest-input.sh").read_text()
+        self.assertIn("export K8S_VERSIONS=1.37.4", guest)
+        self.assertIn("export OVN_STREAMS=2.4.2", guest)
+        self.assertNotIn("CALICO_VERSIONS", guest)
+        self.assertNotIn("cni-calico", guest)
 
     def test_missing_keyring_fails_after_the_copy(self):
         result = self.run_driver(RETURNED)

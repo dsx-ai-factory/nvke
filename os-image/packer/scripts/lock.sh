@@ -58,7 +58,6 @@ while IFS= read -r f; do
     nvke-agent*|nvke-node-sysconfig_*|nvke-node-boot_*|nvke-node-identity_*) origin=local-nvke ;;
     spire-agent_*) origin=lock-spire-agent ;;
     nvke-kubeadm-distro-*) origin=lock-kubeadm-distro ;;
-    nvke-cni-calico-*) origin=lock-cni-calico ;;
     nvke-cni-ovn-*) origin=lock-cni-ovn ;;
     *) [[ "$doca" == *" ${name%%_*} "* ]] || { echo "${f}: no spec input for this deb; add it to lock.sh" >&2; exit 2; }
        origin=lock-doca-ovs ;;

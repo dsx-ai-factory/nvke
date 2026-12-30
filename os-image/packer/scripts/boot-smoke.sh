@@ -266,7 +266,6 @@ test "$(systemctl show nvke-agent.service -p DropInPaths --value)" = "$(readlink
 systemctl show nvke-agent.service -p After --value | tr ' ' '\n' | grep -Fxq spire-agent.service
 systemctl show nvke-agent.service -p Wants --value | tr ' ' '\n' | grep -Fxq spire-agent.service
 test "$(systemctl show nvke-agent.service -p ExecStartPre | grep -o 'path=/usr/lib/nvke/wait-spiffe-socket.sh' | wc -l)" = 1
-dpkg-query -W -f='${Status}\n' 'nvke-cni-calico-manifests-*' | grep -Fxq 'install ok installed'
 # The paths above would also pass against the raw-binary install this package
 # replaced, so assert dpkg actually owns them.
 dpkg-query -W -f='${Status}\n' spire-agent | grep -Fxq 'install ok installed'
@@ -528,6 +527,43 @@ for stream in ${expected_streams}; do
 done
 # END catalog-check
 
+# BEGIN calico-absence-check (the container tier runs this block against real apt)
+# Check control-field names, including legacy packages and renamed deb files.
+installed_packages=$(dpkg-query -W -f='${Package} ${Status}\n')
+if grep -E '^(nvke|nke)-cni-calico[^ ]* install ok installed$' <<<"${installed_packages}"; then
+    echo "calico-absence-check: a Calico package is installed" >&2
+    exit 1
+fi
+catalog_packages=$(apt-cache pkgnames)
+if grep -E '^(nvke|nke)-cni-calico' <<<"${catalog_packages}"; then
+    echo "calico-absence-check: the local catalog offers Calico" >&2
+    exit 1
+fi
+# The payload is normally removed by provisioning. If it remains, inspect it
+# too, along with the catalog pool and apt's package cache.
+cache_roots=(/usr/lib/nvke/debs /var/cache/apt/archives)
+if [[ -d /var/tmp/nke-image ]]; then
+    cache_roots+=(/var/tmp/nke-image)
+fi
+# The SSH user cannot traverse apt's 0700 partial directory. Metadata reads
+# need the same privilege when a deb is below a protected cache directory.
+sudo find "${cache_roots[@]}" -type f -name '*.deb' -print0 |
+while IFS= read -r -d '' deb; do
+    package=$(sudo dpkg-deb --field "${deb}" Package)
+    case "${package}" in
+        nvke-cni-calico*|nke-cni-calico*)
+            echo "calico-absence-check: cached Calico package ${deb}" >&2
+            exit 1 ;;
+    esac
+done
+for payload in /usr/share/nvke-cni/calico /usr/share/nke-cni/calico /usr/lib/nvke/cni-calico /usr/lib/nke/cni-calico; do
+    if [[ -e "${payload}" || -L "${payload}" ]]; then
+        echo "calico-absence-check: Calico payload remains at ${payload}" >&2
+        exit 1
+    fi
+done
+# END calico-absence-check
+
 # The local apt repo has to offer what a node installs at cluster create.
 # These are staged rather than installed, so nothing above would notice them
 # missing: the arm64 image shipped with no kubeadm at all, and the failure
@@ -539,7 +575,6 @@ have_in_local_repo() {
         { echo "the image's local apt repo offers no $1-* package" >&2; return 1; }
 }
 have_in_local_repo nvke-kubeadm-distro
-have_in_local_repo nvke-cni-calico-images
 # The OVN pair as well, and the charts half especially: the pre-kubeadm
 # commands install both from this repo and nothing else offers them, and the
 # agent refuses to run helm without the charts deb already registered in dpkg
@@ -564,7 +599,6 @@ provides_previous_name() {
     }
 }
 provides_previous_name nvke-kubeadm-distro
-provides_previous_name nvke-cni-calico-images
 
 EOF
 # END guest-handoff

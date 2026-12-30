@@ -29,11 +29,6 @@
 # value for the same key wins, higher or lower. A same-named file in
 # /etc/sysctl.d replaces this one outright.
 #
-# systemd-sysctl, and any later `sysctl --system`, re-applies this file. On a
-# Calico node with 19 or more CPUs, kube-proxy raises nf_conntrack_max above
-# 600000 when it starts; a later re-application lowers it back to 600000 until
-# kube-proxy next restarts.
-#
 # --print-target prints the target computed from this node's RAM and exits, so
 # checks do not need to restate the formula.
 

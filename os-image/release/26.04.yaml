@@ -23,7 +23,6 @@ spec:
     locks:
       - os-image/packages/spire-agent/lock
       - os-image/packages/kubeadm-distro/lock
-      - os-image/packages/cni-calico/lock
       - os-image/packages/cni-ovn/lock
       - os-image/packages/doca-ovs/lock   # local debs until third-party sources land (#2212)
     # DOCA's rdma-core libraries replace Ubuntu's, as doca-openvswitch-switch needs.
@@ -73,7 +72,6 @@ spec:
         - nvke-node-sysconfig     # system settings; built from this commit (#2200)
         - nvke-node-boot          # serial console setup; built from this commit (#2437)
         - nvke-node-identity      # orders nvke-agent after SPIRE; built from this commit (#2442)
-        - nvke-cni-calico-manifests-3.30.1
         - doca-openvswitch-switch   # replaces Ubuntu's rdma-core libraries
         - lvm2
         - openssh-server

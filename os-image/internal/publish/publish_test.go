@@ -182,6 +182,9 @@ func TestPublishWithoutCalicoRejectsConflicts(t *testing.T) {
 		{name: "locked main", streams: catalog.Streams{WithoutCalico: true}, lock: &release.Lock{Packages: map[string][]release.LockedPackage{"amd64": {{Name: "nvke-cni-calico-manifests-0.81.1"}}}}},
 		{name: "locked catalog", streams: catalog.Streams{WithoutCalico: true}, lock: &release.Lock{Packages: map[string][]release.LockedPackage{"amd64": {{Name: "nvke-cni-calico-images-0.81.1", Component: catalog.Component}}}}},
 		{name: "misleading deb", streams: catalog.Streams{WithoutCalico: true}, debs: []string{"innocent=nvke-cni-calico-images-0.81.1"}},
+		{name: "legacy misleading deb", streams: catalog.Streams{WithoutCalico: true}, debs: []string{"innocent=nke-cni-calico-images-0.81.1"}},
+		{name: "legacy locked main", streams: catalog.Streams{WithoutCalico: true}, lock: &release.Lock{Packages: map[string][]release.LockedPackage{"amd64": {{Name: "nke-cni-calico-manifests-0.81.1"}}}}},
+		{name: "legacy locked catalog", streams: catalog.Streams{WithoutCalico: true}, lock: &release.Lock{Packages: map[string][]release.LockedPackage{"amd64": {{Name: "nke-cni-calico-images-0.81.1", Component: catalog.Component}}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			packages := []string{"nvke-agent", "nvke-kubeadm-distro-0.91.1", "nvke-cni-ovn-charts-0.71.1", "nvke-cni-ovn-images-0.71.1"}
