@@ -9,7 +9,6 @@ import (
 	"embed"
 	"errors"
 	"fmt"
-	"io"
 	"sync"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -19,9 +18,6 @@ import (
 
 const (
 	ManagementPlaneKind = "ManagementPlane"
-
-	// LiteralSource is the source of an install-time setting whose value is written in the install manifest.
-	LiteralSource = "literal"
 
 	installManifestSchema = "install-manifest.schema.yaml"
 	managementPlaneSchema = "management-plane.schema.yaml"
@@ -62,7 +58,7 @@ type Bundle struct {
 }
 
 // InstallTimeSetting sends a value to one field of one component of a bundle.
-// From is LiteralSource, with the value in Value, or the name of a source that nvkectl resolves.
+// From is "literal", with the value in Value, or the name of a source that nvkectl resolves.
 type InstallTimeSetting struct {
 	From  string             `json:"from"`
 	Type  string             `json:"type,omitempty"`
@@ -140,12 +136,11 @@ var compiledSchemas = sync.OnceValues(func() (map[string]*jsonschema.Schema, err
 	return compiled, nil
 })
 
-// decode validates data against the named schema and reads it into document.
 func decode(data []byte, schema string, document any) error {
-	// The decoders below read the first YAML document only.
+	// The decoders below read the first YAML document only. A trailing separator starts an empty document.
 	documents := yamlv3.NewDecoder(bytes.NewReader(data))
 	var first, second yamlv3.Node
-	if err := documents.Decode(&first); err == nil && !errors.Is(documents.Decode(&second), io.EOF) {
+	if err := documents.Decode(&first); err == nil && documents.Decode(&second) == nil && !emptyDocument(&second) {
 		return errors.New("the file holds more than one YAML document")
 	}
 	var untyped any
@@ -160,4 +155,8 @@ func decode(data []byte, schema string, document any) error {
 		return err
 	}
 	return yaml.UnmarshalStrict(data, document)
+}
+
+func emptyDocument(node *yamlv3.Node) bool {
+	return len(node.Content) == 0 || node.Content[0].Tag == "!!null"
 }

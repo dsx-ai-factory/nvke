@@ -22,7 +22,7 @@ func TestDecodeExamples(t *testing.T) {
 	require.Equal(t, "oci://172.26.0.1:5123/nvke/install-seed", manifest.Spec.SeedBundle.Location)
 	require.NotNil(t, manifest.Spec.ManagementPlaneBundle)
 	require.Contains(t, manifest.Spec.ManagementPlaneBundle.InstallTimeSettings, v1alpha1.InstallTimeSetting{
-		From: v1alpha1.LiteralSource, Type: "quantity", Value: "250m",
+		From: "literal", Type: "quantity", Value: "250m",
 		To: v1alpha1.SettingDestination{Component: "nvke-controller", Path: "resources.requests.cpu"},
 	})
 
@@ -74,6 +74,15 @@ func TestDecodeRejectsWhatTheSchemaRejects(t *testing.T) {
 			_, err := v1alpha1.DecodeManagementPlane([]byte(document))
 			require.ErrorContains(t, err, tc.want)
 		})
+	}
+}
+
+func TestDecodeAcceptsATrailingSeparator(t *testing.T) {
+	plane, err := os.ReadFile("../../examples/management-plane.yaml")
+	require.NoError(t, err)
+	for _, trailer := range []string{"\n---\n", "\n---\n# end\n", "\n...\n"} {
+		_, err = v1alpha1.DecodeManagementPlane(append(plane, trailer...))
+		require.NoError(t, err, "trailer %q", trailer)
 	}
 }
 
