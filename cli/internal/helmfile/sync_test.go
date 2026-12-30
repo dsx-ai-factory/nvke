@@ -37,7 +37,8 @@ test "$3" = --file && test -f "$4" || exit 1
 test "$5" = sync && test "$6" = --skip-deps || exit 1
 test "$KUBECONFIG" = "$EXPECTED_TARGET"
 test -z "${HELM_KUBEAPISERVER+x}${HELM_KUBECONTEXT+x}${HELM_KUBEASUSER+x}"
-test -z "${HELMFILE_KUBE_CONTEXT+x}${HELMFILE_NAMESPACE+x}${HELM_NAMESPACE+x}"
+test -z "${HELMFILE_KUBE_CONTEXT+x}${HELMFILE_NAMESPACE+x}"
+test "$HELM_NAMESPACE" = unrelated-target
 echo synced >&2
 exit "${TEST_EXIT:-0}"
 `), 0o700))
@@ -59,7 +60,7 @@ exit "${TEST_EXIT:-0}"
 	var diagnostics bytes.Buffer
 	require.NoError(t, helmfile.Sync(t.Context(), "bundle", "target", &diagnostics))
 	require.Equal(t, "synced\n", diagnostics.String())
-	require.Contains(t, logged.String(), `variables="[HELMFILE_KUBE_CONTEXT HELMFILE_NAMESPACE HELM_KUBEAPISERVER HELM_KUBEASUSER HELM_KUBECONTEXT HELM_NAMESPACE]"`)
+	require.Contains(t, logged.String(), `variables="[HELMFILE_KUBE_CONTEXT HELMFILE_NAMESPACE HELM_KUBEAPISERVER HELM_KUBEASUSER HELM_KUBECONTEXT]"`)
 	require.NotContains(t, logged.String(), "unrelated-target")
 
 	t.Setenv("TEST_EXIT", "9")

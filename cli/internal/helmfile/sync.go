@@ -58,7 +58,7 @@ func Sync(ctx context.Context, directory, kubeconfig string, diagnostics io.Writ
 
 // overridesSyncTarget reports whether the environment variable name moves releases out of
 // the bundle's namespaces or points Helmfile and Helm at another cluster or identity.
+// HELM_NAMESPACE does neither: every release of a bundle names its namespace.
 func overridesSyncTarget(name string) bool {
-	return strings.HasPrefix(name, "HELM_KUBE") || name == "HELMFILE_KUBE_CONTEXT" ||
-		name == "HELMFILE_NAMESPACE" || name == "HELM_NAMESPACE"
+	return strings.HasPrefix(name, "HELM_KUBE") || name == "HELMFILE_KUBE_CONTEXT" || name == "HELMFILE_NAMESPACE"
 }

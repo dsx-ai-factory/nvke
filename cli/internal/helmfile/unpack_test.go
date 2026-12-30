@@ -67,6 +67,9 @@ func TestUnpackRejects(t *testing.T) {
 		{name: "unlisted release chart", members: changeHelmfile(func(s string) string {
 			return strings.ReplaceAll(s, "postgres.tgz", "other.tgz")
 		}), want: "checksummed local chart"},
+		{name: "release without a namespace", members: changeHelmfile(func(s string) string {
+			return strings.ReplaceAll(s, "    namespace: postgres\n", "")
+		}), want: "expected a namespace"},
 		{name: "remote chart", members: changeHelmfile(func(s string) string {
 			return strings.ReplaceAll(s, "./charts/postgres.tgz", "remote/postgres")
 		}), want: "checksummed local chart"},
