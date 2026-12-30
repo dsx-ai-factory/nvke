@@ -9,7 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,15 +30,21 @@ func Sync(ctx context.Context, directory, kubeconfig string, diagnostics io.Writ
 	if err != nil {
 		return fmt.Errorf("resolve kubeconfig: %w", err)
 	}
+	// Name the variables only. HELM_KUBETOKEN holds a credential.
+	var ignored []string
+	for _, entry := range os.Environ() {
+		if name, _, _ := strings.Cut(entry, "="); overridesSyncTarget(name) {
+			ignored = append(ignored, name)
+		}
+	}
+	if len(ignored) > 0 {
+		slices.Sort(ignored)
+		slog.WarnContext(ctx, "the Helmfile sync ignores environment variables that override its namespaces or cluster", "variables", ignored)
+	}
 	cmd := extcmd.New(extcmd.HelmfileProgram, "--kubeconfig", target, "--file", Entrypoint, "sync", "--skip-deps").
 		Dir(directory).
-		// In the environment passed to Helmfile, remove inherited namespace overrides
-		// so releases use the bundle's namespaces. Remove inherited connection overrides
-		// and set KUBECONFIG to the same path passed via --kubeconfig.
-		DropEnv(func(name string) bool {
-			return strings.HasPrefix(name, "HELM_KUBE") || name == "HELMFILE_KUBE_CONTEXT" ||
-				name == "HELMFILE_NAMESPACE" || name == "HELM_NAMESPACE" || name == "KUBECONFIG"
-		}).
+		DropEnv(overridesSyncTarget).
+		// Set KUBECONFIG to the same path passed via --kubeconfig. It replaces an inherited value.
 		Env("KUBECONFIG", target).
 		OutputTo(diagnostics).
 		// Helmfile delegates mutations to Helm. Stop the entire sync when the caller cancels.
@@ -45,4 +54,11 @@ func Sync(ctx context.Context, directory, kubeconfig string, diagnostics io.Writ
 		return fmt.Errorf("sync Helmfile in %s: %w", directory, err)
 	}
 	return nil
+}
+
+// overridesSyncTarget reports whether the environment variable name moves releases out of
+// the bundle's namespaces or points Helmfile and Helm at another cluster or identity.
+func overridesSyncTarget(name string) bool {
+	return strings.HasPrefix(name, "HELM_KUBE") || name == "HELMFILE_KUBE_CONTEXT" ||
+		name == "HELMFILE_NAMESPACE" || name == "HELM_NAMESPACE"
 }

@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,9 +51,16 @@ exit "${TEST_EXIT:-0}"
 		t.Setenv(name, "unrelated-target")
 	}
 
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
 	var diagnostics bytes.Buffer
 	require.NoError(t, helmfile.Sync(t.Context(), "bundle", "target", &diagnostics))
 	require.Equal(t, "synced\n", diagnostics.String())
+	require.Contains(t, logged.String(), `variables="[HELMFILE_KUBE_CONTEXT HELMFILE_NAMESPACE HELM_KUBEAPISERVER HELM_KUBEASUSER HELM_KUBECONTEXT HELM_NAMESPACE]"`)
+	require.NotContains(t, logged.String(), "unrelated-target")
 
 	t.Setenv("TEST_EXIT", "9")
 	var exitErr *exec.ExitError
