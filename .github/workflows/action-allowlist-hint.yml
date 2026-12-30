@@ -1,30 +1,32 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Comments on a pull request that adds a third-party action pin not used
-# anywhere on the base branch, with a link to the enterprise allowlist.
+# Flags a pull request that adds a third-party action pin not used anywhere on
+# the base branch, with a link to the enterprise allowlist.
 #
 # An action that is not on the NVIDIA enterprise allowlist rejects the whole run
 # before any job starts. GitHub reports that as `startup_failure` with "This run
 # likely failed because of a workflow file issue", and no step ever runs, so the
-# blocked workflow cannot say why. #2083 bumped setup-oras that way and every
-# workflow using it failed at startup on `main` until the new SHA was added.
+# blocked workflow cannot say why and creates no check-run on the pull request.
+# #2083 and #2886 bumped setup-oras that way and every workflow using it failed
+# at startup on `main`.
 #
 # Advisory, not a gate. It cannot tell whether a pin is already allowlisted --
 # that is an enterprise-admin API -- only that it is new to this repository.
+# When a new pin is present it fails this advisory check so the warning shows up
+# in the pull request checks list rather than staying hidden behind a green tick.
 #
 # Uses only actions/github-script, which the enterprise always allows, so this
-# check cannot itself be blocked. pull_request_target so it can comment on fork
-# and Dependabot pull requests. Safe only because it has no checkout and runs
-# no pull request code: it reads file contents as text. Do not add a checkout.
+# check cannot itself be blocked. Runs on `pull_request` (read-only token, no
+# PR comment) because GitHub policy rejects `pull_request_target` workflows with
+# `startup_failure`. Reads file contents as text via the API without a checkout.
 
 name: Action Allowlist Hint
 
 on:
-  pull_request_target:
+  pull_request:
+    branches-ignore: ["pull-request/[0-9]+"]
     types: [opened, reopened, synchronize, edited]
-  # No paths filter: a retarget or push that drops the .github changes must
-  # still run, or the stale comment is never deleted.
 
 permissions: {}
 
@@ -41,14 +43,13 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: read
     steps:
       - name: Flag new third-party action pins
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const ALLOWLIST_URL = 'https://github-onboarding.nvidia.com/actions-allowlist';
-            const MARKER = '<!-- action-allowlist-hint -->';
             const pr = context.payload.pull_request;
             const isYaml = (path) => /^\.github\/.*\.ya?ml$/.test(path);
 
@@ -110,57 +111,47 @@ jobs:
 
             const fresh = [...headPins].filter(([key]) => !basePins.has(key));
 
-            const comments = await github.paginate(github.rest.issues.listComments, {
-              ...context.repo,
-              issue_number: pr.number,
-              per_page: 100,
-            });
-            // Only this workflow's own comment: the token could edit or delete anyone's.
-            const existing = comments.find(
-              (c) => c.user?.login === 'github-actions[bot]' && c.body?.includes(MARKER),
-            );
-
             if (fresh.length === 0) {
               core.info('No new third-party action pins.');
-              if (existing) {
-                await github.rest.issues.deleteComment({ ...context.repo, comment_id: existing.id });
-              }
               return;
             }
 
             const rows = fresh.map(([key, p]) => {
               const sha = /^[0-9a-f]{40}$/i.test(p.version);
-              const note = sha ? '' : ' — **not a 40-character SHA; the allowlist rejects tags and branches**';
+              const note = sha ? '' : ' (**not a 40-character SHA; the allowlist rejects tags and branches**)';
               const files = where.get(key).map((f) => `\`${f}\``).join(', ');
               core.warning(
-                `New action pin ${p.owner}/${p.repo}@${p.version}. If workflows using it end in ` +
-                `startup_failure, add it at ${ALLOWLIST_URL}`,
+                `New third-party action pin ${p.owner}/${p.repo}@${p.version} (used in ${where.get(key).join(', ')}). ` +
+                `Confirm it is approved at ${ALLOWLIST_URL} before merging.`,
               );
               return `| \`${p.owner}/${p.repo}@${p.version}\`${note} | ${files} |`;
             });
 
             const body = [
-              MARKER,
-              '### New third-party action pins',
+              '### New third-party GitHub Action pins detected',
               '',
-              'This pull request uses action versions that nothing on the base branch uses yet. ' +
-                'An action missing from the NVIDIA enterprise allowlist does not fail a step: the ' +
-                'whole run is rejected before any job starts, shown as **`startup_failure`** with ' +
-                '"This run likely failed because of a workflow file issue".',
+              '**Why this check failed:**',
+              `This pull request introduces third-party GitHub Action commit(s) not yet used on \`${pr.base.ref}\`. ` +
+                'NVIDIA\'s GitHub Enterprise policy blocks any third-party action commit that is not on the ' +
+                'enterprise allowlist. When an action is missing from that list, GitHub aborts the affected ' +
+                'workflows before any job starts (`startup_failure`), which creates no check-run on the pull ' +
+                'request and can hide broken E2E or release workflows until after merge.',
+              '',
+              'This check cannot query the enterprise allowlist API directly, so it flags every third-party ' +
+                'pin that is new to this repository. It is **advisory** (not a required merge gate).',
               '',
               '| Pin | Used in |',
               '| --- | --- |',
               ...rows,
               '',
-              `If those workflows fail at startup, add each pin at **${ALLOWLIST_URL}** before ` +
-                'merging. The commit must be more than 24 hours old. Pins already on the list need ' +
-                'nothing.',
+              '**What to do before merging:**',
+              `1. Check whether each pin above is already on the NVIDIA enterprise allowlist: **${ALLOWLIST_URL}**.`,
+              '2. If a pin is missing, submit the full 40-character commit SHA there (the commit must be more than 24 hours old), review the StepSecurity analysis, and add it to the allowlist if the risk is acceptable. It takes effect immediately.',
+              '3. If any workflow on this PR already hit `startup_failure`, re-run it to confirm it starts cleanly. Once every pin is on the allowlist, you can ignore this advisory check and merge normally.',
             ].join('\n');
 
-            await core.summary.addRaw(body.replace(MARKER, '')).write();
-
-            if (existing) {
-              await github.rest.issues.updateComment({ ...context.repo, comment_id: existing.id, body });
-            } else {
-              await github.rest.issues.createComment({ ...context.repo, issue_number: pr.number, body });
-            }
+            await core.summary.addRaw(body).write();
+            core.setFailed(
+              `${fresh.length} new third-party action pin(s) not on ${pr.base.ref}. ` +
+              `Verify or submit them at ${ALLOWLIST_URL} before merging (advisory check; see job summary for details).`,
+            );
