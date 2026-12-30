@@ -24,6 +24,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/deploypath"
 	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy"
+	"github.com/dsx-ai-factory/nvke/cli/schemas/v1alpha1"
 )
 
 var (
@@ -72,18 +73,22 @@ func TestRegistryToKind(t *testing.T) {
 		OpenRepository: deploypath.Registries(hosts),
 		Policy:         installmanifest.SignerPolicy{PublicKey: *wrongSignerKey, OfflineKey: true, PlainHTTP: hosts},
 	}
-	selected := map[installmanifest.BundleType]installmanifest.BundleDescriptor{
-		installmanifest.SeedBundle: {Repository: *registryHost + "/nvke/seed", Digest: *seedDigest, DeploymentTool: installmanifest.Helmfile},
-	}
+	manifest := &installmanifest.PinnedManifest{InstallManifest: v1alpha1.InstallManifest{Spec: v1alpha1.InstallManifestSpec{
+		SeedBundle: v1alpha1.Bundle{
+			DeploymentTool: string(installmanifest.Helmfile),
+			Location:       "oci://" + *registryHost + "/nvke/seed",
+			Digest:         *seedDigest,
+		},
+	}}}
 	var cosignOutput bytes.Buffer
-	_, err := fetcher.FetchBundles(ctx, selected, io.MultiWriter(os.Stderr, &cosignOutput))
+	_, err := fetcher.FetchBundles(ctx, manifest, io.MultiWriter(os.Stderr, &cosignOutput))
 	require.ErrorContains(t, err, "verify signature for "+*registryHost+"/nvke/seed@"+*seedDigest)
 	// Cosign found the signature and rejected it for this key.
 	require.Contains(t, cosignOutput.String(), "failed to verify signature")
 	requireEmptyDir(t, *tempDir)
 
 	fetcher.Policy.PublicKey = *signerKey
-	fetched, err := fetcher.FetchBundles(ctx, selected, os.Stderr)
+	fetched, err := fetcher.FetchBundles(ctx, manifest, os.Stderr)
 	require.NoError(t, err)
 	requireEmptyDir(t, *tempDir)
 	fetchedSeed := fetched[installmanifest.SeedBundle]
