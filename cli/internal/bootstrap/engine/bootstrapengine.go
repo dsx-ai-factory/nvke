@@ -209,14 +209,14 @@ func (ExecCommandRunner) Run(ctx context.Context, env map[string]string, name st
 
 func (e *Engine) kind() extcmd.Kind {
 	return extcmd.Kind{Run: func(ctx context.Context, name string, args ...string) (string, error) {
-		return e.Runner.Run(ctx, kindEnv(), name, args...)
+		return e.runner.Run(ctx, kindEnv(), name, args...)
 	}}
 }
 
 // ContainerRuntime runs the container runtime of the bootstrap cluster through the command runner.
 func (e *Engine) ContainerRuntime() extcmd.ContainerRuntime {
 	return extcmd.ContainerRuntime{Program: RuntimeCLI, Run: func(ctx context.Context, name string, args ...string) (string, error) {
-		return e.Runner.Run(ctx, nil, name, args...)
+		return e.runner.Run(ctx, nil, name, args...)
 	}}
 }
 
@@ -228,7 +228,7 @@ type Cluster struct {
 
 // Engine drives the lifecycle of the ephemeral bootstrap Kind cluster.
 type Engine struct {
-	Runner CommandRunner
+	runner CommandRunner
 	log    *slog.Logger
 }
 
@@ -241,7 +241,7 @@ func New(runner CommandRunner, log *slog.Logger) *Engine {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Engine{Runner: runner, log: log.With("component", "bootstrapengine")}
+	return &Engine{runner: runner, log: log.With("component", "bootstrapengine")}
 }
 
 // Create stands up the ephemeral Kind cluster described by cfg and waits for
