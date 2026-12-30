@@ -333,6 +333,10 @@ func loadManagementPlane(
 		return nil, nil, fmt.Errorf("%s is a management plane document, which is a work in progress and not available yet; set %s=1 to enable it",
 			path, installManifestEnableEnv)
 	}
+	if overrides := imageOverrides(opts); len(overrides) > 0 {
+		return nil, nil, fmt.Errorf("%s cannot be set with a management plane document: the bundles of its install manifest select the images",
+			strings.Join(overrides, ", "))
+	}
 	plane, err := v1alpha1.DecodeManagementPlane(raw)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", path, err)
@@ -347,6 +351,25 @@ func loadManagementPlane(
 		return nil, nil, err
 	}
 	return inv, manifest, nil
+}
+
+// imageOverrides returns the flags and variables that are set and that name an NVKE image.
+func imageOverrides(opts *bootstrapSiteOptions) []string {
+	var set []string
+	if opts.controllerImage != "" {
+		set = append(set, "--nvke-controller-image")
+	}
+	if opts.provisionedProviderImage != "" {
+		set = append(set, "--provisioned-provider-image")
+	}
+	for _, name := range []string{"NVKECTL_NVKE_CONTROLLER_IMAGE", "NVKECTL_CAPI_PROVISIONED_IMAGE"} {
+		if os.Getenv(name) != "" {
+			set = append(set, name)
+		} else if old := envalias.Old(name); old != "" && os.Getenv(old) != "" {
+			set = append(set, old)
+		}
+	}
+	return set
 }
 
 // cleanupTimeout bounds each post-failure cleanup step. The steps run on a

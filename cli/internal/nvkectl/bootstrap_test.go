@@ -2907,7 +2907,6 @@ func pushBundleOf(t *testing.T, members []helmfiletest.TarMember) (*memory.Store
 
 func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 	const repository = seedBundleRepository
-	setBootstrapEnv(t)
 	store, pin := pushSeedBundle(t)
 
 	tests := []struct {
@@ -2959,7 +2958,6 @@ func TestRunBootstrapSiteRequiresCAPNICoInTheSeedBundleOfANICoSite(t *testing.T)
 		{"bundle with CAPNICo", withCAPNICo, "from an earlier run is still running", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			setBootstrapEnv(t)
 			store, pin := pushBundleOf(t, tt.members)
 			cosign := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(cosign, "cosign"), []byte("#!/bin/sh\nexit 0\n"), 0o700))
@@ -3000,7 +2998,6 @@ func TestRunBootstrapSiteUnpacksBundlesBeforeKind(t *testing.T) {
 		{"management-plane bundle", valid, rejected, "unpack management-plane bundle sha256:"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			setBootstrapEnv(t)
 			seed, seedPin := pushBundleOf(t, tt.seed)
 			managementPlane, managementPlanePin := pushBundleOf(t, tt.managementPlane)
 			registry := map[string]*memory.Store{seedBundleRepository: seed, managementPlaneRepository: managementPlane}
@@ -3038,7 +3035,6 @@ func TestRunBootstrapSiteChecksTheHostBeforeFetchingBundles(t *testing.T) {
 		{"no helmfile", "helmfile", "helmfile is required to deploy the seed bundle"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			setBootstrapEnv(t)
 			t.Setenv("NVKECTL_ENABLE_INSTALL_MANIFEST", "1")
 			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
 			kind := &recordingRunner{next: fakeBootstrapRunner{}}
@@ -3073,7 +3069,6 @@ func (r seedKindRunner) Run(ctx context.Context, env map[string]string, name str
 }
 
 func TestRunBootstrapSiteDeploysTheSeedBundle(t *testing.T) {
-	setBootstrapEnv(t)
 	startFakeCWEAPI(t, true)
 	store, pin := pushSeedBundle(t)
 	tools := t.TempDir()
@@ -3199,7 +3194,6 @@ func nodesFromNICo(releases string) func(manifest, plane *string) {
 }
 
 func TestRunBootstrapSiteFetchesTheBundlesOfAManagementPlaneDocument(t *testing.T) {
-	setBootstrapEnv(t)
 	t.Setenv("NVKECTL_ENABLE_INSTALL_MANIFEST", "1")
 	t.Setenv("NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE", "1")
 	path := writeManagementPlane(t)
@@ -3241,7 +3235,6 @@ func TestRunBootstrapSiteRejectsAManagementPlaneDocument(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			setBootstrapEnv(t)
 			env := tt.env
 			if env == nil {
 				env = enabled
@@ -3259,8 +3252,35 @@ func TestRunBootstrapSiteRejectsAManagementPlaneDocument(t *testing.T) {
 	}
 }
 
+func TestRunBootstrapSiteRejectsAnImageOverrideWithAManagementPlaneDocument(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		env  [2]string
+		opts bootstrapSiteOptions
+		want string
+	}{
+		{name: "controller image flag", opts: bootstrapSiteOptions{controllerImage: "registry.example/nvke-controller:edge"}, want: "--nvke-controller-image cannot be set"},
+		{name: "provider image flag", opts: bootstrapSiteOptions{provisionedProviderImage: "registry.example/provisioned:edge"}, want: "--provisioned-provider-image cannot be set"},
+		{name: "controller image variable", env: [2]string{"NVKECTL_NVKE_CONTROLLER_IMAGE", "registry.example/nvke-controller:edge"}, want: "NVKECTL_NVKE_CONTROLLER_IMAGE cannot be set"},
+		{name: "provider image variable", env: [2]string{"NVKECTL_CAPI_PROVISIONED_IMAGE", "registry.example/provisioned:edge"}, want: "NVKECTL_CAPI_PROVISIONED_IMAGE cannot be set"},
+		{name: "provider image variable under its previous name", env: [2]string{"NKECTL_CAPI_PROVISIONED_IMAGE", "registry.example/provisioned:edge"}, want: "NKECTL_CAPI_PROVISIONED_IMAGE cannot be set"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("NVKECTL_ENABLE_INSTALL_MANIFEST", "1")
+			t.Setenv("NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE", "1")
+			if tt.env[0] != "" {
+				t.Setenv(tt.env[0], tt.env[1])
+			}
+			opts := tt.opts
+			opts.siteSpec, opts.dryRun = writeManagementPlane(t), true
+			err := runBootstrapSite(t.Context(), io.Discard, &opts)
+			require.ErrorContains(t, err, tt.want)
+			require.ErrorContains(t, err, "the bundles of its install manifest select the images")
+		})
+	}
+}
+
 func TestRunBootstrapSiteDryRunAcceptsAManagementPlaneDocument(t *testing.T) {
-	setBootstrapEnv(t)
 	t.Setenv("NVKECTL_ENABLE_INSTALL_MANIFEST", "1")
 	t.Setenv("NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE", "1")
 	var out bytes.Buffer
@@ -3270,7 +3290,6 @@ func TestRunBootstrapSiteDryRunAcceptsAManagementPlaneDocument(t *testing.T) {
 }
 
 func TestRunBootstrapSiteDryRunReadsTheInstallManifestFromARegistry(t *testing.T) {
-	setBootstrapEnv(t)
 	t.Setenv("NVKECTL_ENABLE_INSTALL_MANIFEST", "1")
 	t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
 	store := memory.New()
