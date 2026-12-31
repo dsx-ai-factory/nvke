@@ -177,3 +177,29 @@ func requireClaimAcquired(
 	require.NoError(t, err)
 	require.Equal(t, ctrl.Result{}, result)
 }
+
+func TestClaimHostTreatsASameNamedClusterInAnotherNamespaceAsElsewhere(t *testing.T) {
+	host := hostWithAddress("host-01", "10.0.0.11")
+
+	reconciler, k8sClient := newMachineReconcilerForTest(t,
+		newInfraCluster(host),
+		newCAPICluster(),
+		newOwnerMachine(),
+		newInfraMachine(testMachineName, ""),
+	)
+
+	// A cluster with the same name in another namespace claimed the host first.
+	other := &infrav1.ProvisionedMachine{}
+	other.Name = "other-cp-1"
+	other.Namespace = otherNamespace
+	other.UID = types.UID("uid-other-cp-1")
+	require.NoError(t, k8sClient.Create(context.Background(), other))
+	requireClaimAcquired(t, reconciler, other, testClusterName, host)
+
+	mine := getInfraMachine(t, k8sClient, testMachineName)
+	_, err := reconciler.claimHost(context.Background(), mine, testClusterName, host)
+
+	require.ErrorIs(t, err, errHostClaimedElsewhere)
+	require.NotErrorIs(t, err, errHostClaimedByStaleMachine)
+	require.ErrorContains(t, err, "other-cp-1")
+}
