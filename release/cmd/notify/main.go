@@ -39,12 +39,14 @@ func root() *cobra.Command {
 		Version: version,
 		Long: `Send qualification events to Slack from configuration.
 
-  trigger    send what the config calls for on an event
-  validate   check a config, and list the keys each notification reads`,
+  performance  report each archived kaps-bench run
+  trigger      send what the config calls for on an event
+  validate     check a config, and list the keys each notification reads`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
 	cmd.AddCommand(triggerCmd())
+	cmd.AddCommand(performanceCmd())
 	cmd.AddCommand(validateCmd())
 	return cmd
 }
