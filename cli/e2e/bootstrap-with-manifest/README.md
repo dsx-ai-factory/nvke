@@ -4,13 +4,20 @@ This fixture installs a seed for pre-provisioned hosts. Helmfile owns cert-manag
 
 A release producer can supply the files referenced by `helmfile.yaml` and archive the **contents** of that directory. The entrypoint is at the archive root. Chart archives and values travel with it. The fixture records the SHA-256 of every packaged chart in `charts.sha256`. The release names are the component names for install-time settings. Image selection belongs in the producer's chart values before packaging. When mapping the site's trust domain, set both `spire.global.spire.trustDomain` and `nvke-controller.spiffe.trustDomain` (release name followed by chart values path). The SPIRE registration for the controller service account derives its identity from that domain.
 
-Before the sync, the deploy creates these three Secrets with a database password that it generates for the cluster. A later deploy reuses them. The fixture uses the PostgreSQL user `postgres` and database `nvke-controller`.
+Before the sync, the deploy creates these three Secrets with a database password that it generates for the cluster. A later deploy reuses them. The fixture uses the PostgreSQL user `postgres` and database `nvke-controller`. With an upstream CA, the deploy also writes the CA certificate and key to the last Secret. A bundle that uses it sets `spire-server.upstreamAuthority.disk.secret.create` to `false` and `spire-server.upstreamAuthority.disk.secret.data.bundle` to any text.
 
 | Namespace | Secret | Keys |
 | --- | --- | --- |
 | postgres | nvke-database | username, password |
 | temporal | nvke-database | postgres-password |
 | nvke-controller | nvke-database | database-connection-string |
+| spire-server | spiffe-upstream-ca | tls.crt, tls.key, bundle.crt |
+
+## Install-time settings
+
+`nvkectl bootstrap site -f management-plane.yaml` reads the install manifest that the document pins and applies the manifest's install-time settings to the unpacked bundle. For each release that a setting names, it writes `values/install-time-<release>.yaml` and adds that file as the last `values` entry of the release. A setting names a release of the bundle. A path that ends in `[name=NAME].value` sets one entry of a list and keeps the entries that the chart or the bundle already has. The seed bundle has a `provisioned` release for the provisioned provider, or a `capnico` release for NICo.
+
+`cli/e2e/bootstrap/run.sh` runs this path with `NVKECTL_E2E_SEED_BUNDLE=1`. It stages this fixture as a local archive and writes the two documents.
 
 ## Running the smoke test
 

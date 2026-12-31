@@ -300,11 +300,14 @@ const (
 	allowUnsignedLocalBundleEnv = "NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE" // "1" accepts a local archive, which has no signature.
 )
 
-// capnicoComponent is the seed bundle component that installs CAPNICo, the NICo infrastructure provider.
-const capnicoComponent = "capnico"
-
 // installManifestEnableEnv gates the management plane document, which is a work in progress.
 const installManifestEnableEnv = "NVKECTL_ENABLE_INSTALL_MANIFEST"
+
+// infraProviderComponents names the seed bundle component that installs each infrastructure provider.
+var infraProviderComponents = map[sitespec.Provider]string{
+	sitespec.ProviderProvisioned: "provisioned",
+	sitespec.ProviderNico:        "capnico",
+}
 
 // managementPlaneDocument returns the bytes of the file at path and whether it holds a management plane document.
 // It reads a regular file only, because the site spec loader reads the file again and a pipe yields its bytes once.
@@ -350,6 +353,51 @@ func loadManagementPlane(
 		return nil, nil, "", err
 	}
 	return inv, manifest, manifestDir, nil
+}
+
+// installTimeValues resolves the install-time settings of each bundle that manifest selects.
+func installTimeValues(manifest *v1alpha1.InstallManifest, sources map[string]any) (map[installmanifest.BundleType]installmanifest.ComponentValues, error) {
+	values := map[installmanifest.BundleType]installmanifest.ComponentValues{}
+	for _, bundle := range []struct {
+		bundleType installmanifest.BundleType
+		bundle     *v1alpha1.Bundle
+	}{
+		{installmanifest.SeedBundle, &manifest.Spec.SeedBundle},
+		{installmanifest.ManagementPlaneBundle, manifest.Spec.ManagementPlaneBundle},
+	} {
+		if bundle.bundle == nil {
+			continue
+		}
+		resolved, err := installmanifest.ResolveSettings(bundle.bundle.InstallTimeSettings, sources)
+		if err != nil {
+			return nil, fmt.Errorf("install manifest: %s bundle: %w", bundle.bundleType, err)
+		}
+		values[bundle.bundleType] = resolved
+	}
+	return values, nil
+}
+
+// settingSources returns the value of each source that an install-time setting can name.
+// seedName is the name of the seed cluster. A site without a known API address has no control plane endpoint.
+func settingSources(inv *sitespec.SiteSpec, seedName string, disableMTLS bool) map[string]any {
+	trustDomain, _ := inv.TrustDomain()
+	thumbprints := inv.Cluster.TPMEKThumbprints()
+	seed := controllerdeploy.Config{DisableMTLS: disableMTLS, TPMEKFingerprints: thumbprints, NicoInfrastructure: inv.IsNico()}
+	sources := map[string]any{
+		"spire.trustDomain":                        trustDomain,
+		"spire.upstreamCA":                         inv.Spire.UpstreamCA,
+		"spire.externalAddress":                    inv.Spire.ExternalAddress,
+		"cluster.nodeAgentPort":                    inv.Cluster.NodeAgentPort,
+		"cluster.oidcProviders":                    inv.Cluster.OIDCProviders,
+		"builtin.managementPlane.name":             inv.ClusterName,
+		"builtin.managementPlane.tpmEkThumbprints": thumbprints,
+		"builtin.seed.name":                        seedName,
+		"builtin.seed.tpmAttestorEnabled":          seed.TPMAttestorEnabled(),
+	}
+	if endpoint, err := inv.ControllerEndpoint(); err == nil {
+		sources["builtin.managementPlane.controlPlaneEndpoint"] = endpoint
+	}
+	return sources
 }
 
 // imageOverrides returns the flags and variables that are set and that name an NVKE image.
@@ -420,7 +468,9 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		inv         *sitespec.SiteSpec
 		manifest    *v1alpha1.InstallManifest
 		manifestDir string
-		fileKind    = "site spec"
+		// settingValues holds the values that the install-time settings of the manifest send to each bundle.
+		settingValues map[installmanifest.BundleType]installmanifest.ComponentValues
+		fileKind      = "site spec"
 	)
 	raw, isManagementPlane := managementPlaneDocument(opts.siteSpec)
 	if isManagementPlane {
@@ -430,6 +480,9 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 			return absErr
 		}
 		inv, manifest, manifestDir, err = loadManagementPlane(ctx, path, raw, opts, openRepository)
+		if err == nil {
+			settingValues, err = installTimeValues(manifest, settingSources(inv, bootstrapengine.DefaultConfig().ClusterName, opts.disableMTLS))
+		}
 	} else {
 		inv, err = sitespec.Load(opts.siteSpec, sitespec.WithAllowControlPlaneWithoutVIP(opts.allowControlPlaneWithoutVIP))
 	}
@@ -545,8 +598,16 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		if err != nil {
 			return err
 		}
-		if inv.IsNico() && !slices.Contains(bundles[installmanifest.SeedBundle].Components, capnicoComponent) {
-			return fmt.Errorf("the seed bundle has no %q component, which infra.provider %s requires", capnicoComponent, sitespec.ProviderNico)
+		if component := infraProviderComponents[inv.Infra.Provider]; !slices.Contains(bundles[installmanifest.SeedBundle].Components, component) {
+			return fmt.Errorf("the seed bundle has no %q component, which the %s infrastructure provider requires", component, inv.Infra.Provider)
+		}
+		// The settings change the unpacked files, so a setting that a bundle cannot take fails before Kind runs.
+		for _, bundleType := range []installmanifest.BundleType{installmanifest.SeedBundle, installmanifest.ManagementPlaneBundle} {
+			if values, ok := settingValues[bundleType]; ok {
+				if err := bundles[bundleType].SetValues(values); err != nil {
+					return fmt.Errorf("apply the install-time settings of the %s bundle: %w", bundleType, err)
+				}
+			}
 		}
 	}
 
@@ -1386,7 +1447,10 @@ func deployAndWaitForCWE(
 	cwe := controllerdeploy.New(cweRunner, logger)
 	if seedBundle, ok := bundles[installmanifest.SeedBundle]; ok {
 		logger.Info("deploying the seed bundle onto bootstrap kind cluster", "bootstrap_kind_cluster", cluster.Name)
-		seedNVKEDeployer := nvkedeploy.BundleDeployer{Bundle: seedBundle, Kubeconfig: cluster.KubeconfigPath, Diagnostics: os.Stderr}
+		seedNVKEDeployer := nvkedeploy.BundleDeployer{
+			Bundle: seedBundle, Kubeconfig: cluster.KubeconfigPath, Diagnostics: os.Stderr,
+			UpstreamCACertFile: cweCfg.SPIFFEUpstreamCACertPath, UpstreamCAKeyFile: cweCfg.SPIFFEUpstreamCAKeyPath,
+		}
 		if err := seedNVKEDeployer.Deploy(ctx); err != nil {
 			return fmt.Errorf("deploying the seed bundle: %w", err)
 		}

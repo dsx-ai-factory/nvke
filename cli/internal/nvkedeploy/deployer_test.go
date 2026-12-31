@@ -60,6 +60,16 @@ func TestUnpackBundleSelectsTheDeploymentTool(t *testing.T) {
 	}
 }
 
+func TestSetValuesSelectsTheDeploymentTool(t *testing.T) {
+	archive := helmfiletest.BundleArchive(t, helmfiletest.BundleMembers("chart")...)
+	bundle, err := UnpackBundle(t.Context(), "seed", "helmfile", archive, filepath.Join(t.TempDir(), "seed"))
+	require.NoError(t, err)
+	values := map[string]map[string]any{"temporal": {"server.replicaCount": 3}}
+	require.ErrorContains(t, bundle.SetValues(values), `the bundle has no release "temporal"`)
+	bundle.deploymentTool = "argocd"
+	require.ErrorContains(t, bundle.SetValues(values), `unsupported deployment tool "argocd"`)
+}
+
 func TestDeployRejectsItsInputs(t *testing.T) {
 	empty := filepath.Join(t.TempDir(), "kubeconfig")
 	require.NoError(t, os.WriteFile(empty, nil, 0o600))
@@ -205,4 +215,29 @@ func databaseSecretValue(t *testing.T, client *fake.Clientset, namespace, key st
 
 func databaseTestSecret(namespace string, data map[string][]byte) *corev1.Secret {
 	return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nvke-database", Namespace: namespace}, Data: data}
+}
+
+func TestUpstreamCASecret(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	certFile, keyFile := filepath.Join(dir, "ca.crt"), filepath.Join(dir, "ca.key")
+	require.NoError(t, os.WriteFile(certFile, []byte("example-certificate"), 0o600))
+	require.NoError(t, os.WriteFile(keyFile, []byte("example-key"), 0o600))
+	client := fake.NewClientset()
+	require.NoError(t, applyUpstreamCASecret(ctx, client.CoreV1(), certFile, keyFile))
+
+	secret, err := client.CoreV1().Secrets("spire-server").Get(ctx, "spiffe-upstream-ca", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, map[string][]byte{
+		"tls.crt": []byte("example-certificate"), "tls.key": []byte("example-key"), "bundle.crt": []byte("example-certificate"),
+	}, secret.Data)
+
+	// A later deploy takes the CA that the operator names then.
+	require.NoError(t, os.WriteFile(certFile, []byte("example-renewed-certificate"), 0o600))
+	require.NoError(t, applyUpstreamCASecret(ctx, client.CoreV1(), certFile, keyFile))
+	secret, err = client.CoreV1().Secrets("spire-server").Get(ctx, "spiffe-upstream-ca", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, "example-renewed-certificate", string(secret.Data["bundle.crt"]))
+
+	require.ErrorIs(t, applyUpstreamCASecret(ctx, client.CoreV1(), certFile, filepath.Join(dir, "missing.key")), os.ErrNotExist)
 }

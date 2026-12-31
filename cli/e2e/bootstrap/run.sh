@@ -85,6 +85,10 @@ NODE_NETWORK="${NVKECTL_E2E_NETWORK:-nvkectl-e2e-nodes}"
 NODE_SUBNET="${NVKECTL_E2E_SUBNET:-172.26.0.0/24}"
 # Stage 6, the self-adoption, runs only with NVKECTL_E2E_SELF_ADOPT=1.
 SELF_ADOPT="${NVKECTL_E2E_SELF_ADOPT:-0}"
+# With NVKECTL_E2E_SEED_BUNDLE=1, `bootstrap site` runs on a management plane
+# document and deploys the seed stack from the bundle of its install manifest.
+# This run stages all three.
+SEED_BUNDLE="${NVKECTL_E2E_SEED_BUNDLE:-0}"
 NODE1="nvkectl-e2e-${NODE_PREFIX}1"
 # The port nvke-agent listens on, as the site spec's nodeAgentPort defaults it.
 NODE_AGENT_PORT=15005
@@ -139,6 +143,11 @@ if [ "${SELF_ADOPT}" = 1 ]; then
     command -v "${tool}" >/dev/null 2>&1 || { printf 'FAIL: %s is required with NVKECTL_E2E_SELF_ADOPT=1\n' "${tool}" >&2; exit 1; }
   done
 fi
+if [ "${SEED_BUNDLE}" = 1 ]; then
+  for tool in clusterctl curl helm helmfile jq shasum yq; do
+    command -v "${tool}" >/dev/null 2>&1 || { printf 'FAIL: %s is required with NVKECTL_E2E_SEED_BUNDLE=1\n' "${tool}" >&2; exit 1; }
+  done
+fi
 if [ -n "${CONTROL_PLANE_VIP}" ] && ! command -v jq >/dev/null 2>&1; then
   printf 'FAIL: jq is required for the control-plane VIP checks\n' >&2
   exit 1
@@ -176,6 +185,8 @@ export NVKECTL_BOOTSTRAP_DIAGNOSTICS_DIR="${DIAGNOSTICS_DIR}"
 KUBECONFIG_DIR="$(mktemp -d)"
 export KUBECONFIG="${KUBECONFIG_DIR}/config"
 CNI_BUNDLE_DIR="$(mktemp -d)"
+# Holds the staged seed bundle, its install manifest and the management plane document.
+SEED_BUNDLE_DIR="$(mktemp -d)"
 
 # KUBECONFIG alone is not enough: helm caches API discovery under ~/.kube/cache
 # and creates ~/.kube mode 0750 to do it, root-owned under `sudo -E`.
@@ -495,6 +506,121 @@ scan_known_secrets() {
   log "PASS: no known secret value in the bootstrap output or its diagnostics"
 }
 
+# stage_seed_bundle builds the seed bundle archive, an install manifest that
+# names it and a management plane document that pins the manifest. It points
+# BOOTSTRAP_FILE at the document, so `bootstrap site` deploys the seed stack
+# from the bundle. The install-time settings of the manifest carry this lane's
+# site values to the bundle.
+stage_seed_bundle() {
+  local fixture="${CLI_DIR}/e2e/bootstrap-with-manifest"
+  local controllerdeploy="${CLI_DIR}/internal/bootstrap/controllerdeploy"
+  local bundle="${SEED_BUNDLE_DIR}/bundle" archive="${SEED_BUNDLE_DIR}/seed.tar.gz"
+  local chart="${SEED_BUNDLE_DIR}/spire-server-external"
+  local manifest="${SEED_BUNDLE_DIR}/install-manifest.yaml"
+  local arch checksum digest manifest_digest
+  # A management plane document takes no image override. nvkectl loads these
+  # two names from the image store into the seed, so the bundle names them too.
+  local controller_image="nke-controller:latest" provisioned_image="cluster-api-provider-provisioned:latest"
+
+  [ "${NVKECTL_NVKE_CONTROLLER_IMAGE}" = "${controller_image}" ] ||
+    nerdctl tag "${NVKECTL_NVKE_CONTROLLER_IMAGE}" "${controller_image}" || fail "could not tag ${controller_image}"
+  [ "${NVKECTL_CAPI_PROVISIONED_IMAGE}" = "${provisioned_image}" ] ||
+    nerdctl tag "${NVKECTL_CAPI_PROVISIONED_IMAGE}" "${provisioned_image}" || fail "could not tag ${provisioned_image}"
+  BOOTSTRAP_ENV=(-u NVKECTL_NVKE_CONTROLLER_IMAGE -u NVKECTL_CAPI_PROVISIONED_IMAGE)
+
+  log "staging the seed bundle in ${bundle}"
+  "${fixture}/stage-seed.sh" "${bundle}" "${provisioned_image}" "${controller_image}"
+
+  # The TPM attestor plugin checksum is pinned next to the built-in install.
+  case "$(uname -m)" in
+    x86_64) arch=AMD64 ;;
+    aarch64 | arm64) arch=ARM64 ;;
+    *) fail "no TPM attestor plugin checksum for $(uname -m)" ;;
+  esac
+  checksum="$(sed -n "s/^[[:space:]]*spireTPMDirect${arch}Checksum = \"\([0-9a-f]\{64\}\)\"\$/\1/p" \
+    "${controllerdeploy}/controllerdeploy.go")"
+  [ -n "${checksum}" ] || fail "could not read spireTPMDirect${arch}Checksum from ${controllerdeploy}/controllerdeploy.go"
+
+  # Values a release producer sets. nvkectl creates the upstream CA Secret, so
+  # the chart creates none. The chart tells the SPIRE server to read the trust
+  # bundle of that Secret only when the bundle value is not empty.
+  jq -n --arg checksum "${checksum}" '{
+      "spire-server": {
+        nodeAttestor: {tpmDirect: {$checksum}},
+        upstreamAuthority: {disk: {secret: {create: false, data: {bundle: "from-the-secret"}}}}
+      }
+    }' >"${bundle}/values/lane-spire.yaml"
+
+  # The fake nodes reach the SPIRE server on a fixed NodePort. A bundle holds
+  # only charts, so the Service the built-in install applies goes in as one.
+  mkdir -p "${chart}/templates"
+  printf 'apiVersion: v2\nname: spire-server-external\nversion: 0.0.0\n' >"${chart}/Chart.yaml"
+  cp "${controllerdeploy}/manifests/spire-server-nodeport.yaml" "${chart}/templates/service.yaml"
+  helm package "${chart}" --destination "${SEED_BUNDLE_DIR}"
+  mv "${SEED_BUNDLE_DIR}/spire-server-external-0.0.0.tgz" "${bundle}/charts/spire-server-external.tgz"
+
+  yq -i '
+    (.releases[] | select(.name == "spire") | .values) += ["values/lane-spire.yaml"] |
+    .releases += [{
+      "name": "spire-server-external", "namespace": "spire-server",
+      "chart": "./charts/spire-server-external.tgz", "needs": ["spire-server/spire"]
+    }]
+  ' "${bundle}/helmfile.yaml"
+  (cd "${bundle}" && shasum -a 256 charts/*.tgz >charts.sha256)
+
+  # COPYFILE_DISABLE avoids macOS adding extended attributes as extra tar entries.
+  COPYFILE_DISABLE=1 tar -czf "${archive}" -C "${bundle}" .
+  digest="$(shasum -a 256 "${archive}" | cut -d' ' -f1)"
+
+  cat >"${manifest}" <<EOF
+apiVersion: nvke.nvidia.com/v1alpha1
+kind: InstallManifest
+metadata:
+  name: nvke-e2e
+spec:
+  bootstrapInfraProvider: provisioned
+  seedBundle:
+    deploymentTool: helmfile
+    location: file:./seed.tar.gz
+    digest: sha256:${digest}
+    installTimeSettings:
+      - from: builtin.seed.name
+        to: {component: spire, path: global.spire.clusterName}
+      - from: spire.trustDomain
+        to: {component: spire, path: global.spire.trustDomain}
+      - from: spire.trustDomain
+        to: {component: nvke-controller, path: spiffe.trustDomain}
+      - from: spire.upstreamCA
+        to: {component: spire, path: spire-server.upstreamAuthority.disk.enabled}
+      - from: builtin.seed.tpmAttestorEnabled
+        to: {component: spire, path: spire-server.nodeAttestor.tpmDirect.enabled}
+      - from: builtin.managementPlane.tpmEkThumbprints
+        to: {component: spire, path: spire-server.nodeAttestor.tpmDirect.hashes}
+      - from: cluster.nodeAgentPort
+        to: {component: nvke-controller, path: "env[name=NODE_AGENT_PORT].value"}
+      - from: cluster.oidcProviders
+        to: {component: nvke-controller, path: oidc.providers}
+EOF
+  manifest_digest="$(shasum -a 256 "${manifest}" | cut -d' ' -f1)"
+
+  # The document takes the cluster and SPIRE settings of the site spec. A
+  # management plane document has no host customization.
+  BOOTSTRAP_FILE="${SEED_BUNDLE_DIR}/management-plane.yaml"
+  MANIFEST_REF="file:./install-manifest.yaml@sha256:${manifest_digest}" yq '{
+      "apiVersion": "nvke.nvidia.com/v1alpha1",
+      "kind": "ManagementPlane",
+      "metadata": {"name": .clusterName},
+      "spec": {
+        "cluster": (.cluster | del(.hostCustomization)),
+        "spire": .spire,
+        "installManifestRef": strenv(MANIFEST_REF)
+      }
+    }' "${RENDERED_SITESPEC}" >"${BOOTSTRAP_FILE}"
+  export NVKECTL_ENABLE_INSTALL_MANIFEST=1
+  export NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE=1
+  log "bootstrap site runs on the management plane document ${BOOTSTRAP_FILE}"
+}
+
 # defer registers a command for the EXIT trap, which runs registrations in
 # reverse order. Register the teardown *before* the operation it undoes: under
 # `set -e` an operation can fail partway and exit on the spot, so the teardown
@@ -535,7 +661,7 @@ cleanup() {
   fi
 
   rm -f "${TENANT_KUBECONFIG}" "${ETCD_KEY_FILE}" "${BOOTSTRAP_LOG}" "${KNOWN_SECRETS_FILE}"
-  rm -rf "${KUBECONFIG_DIR}" "${CNI_BUNDLE_DIR}" "${BGP_RENDER_DIR}" "${SIM_STATE_DIR}"
+  rm -rf "${KUBECONFIG_DIR}" "${CNI_BUNDLE_DIR}" "${SEED_BUNDLE_DIR}" "${BGP_RENDER_DIR}" "${SIM_STATE_DIR}"
   if [ "${scan_failed}" -ne 0 ] && [ "${status}" -eq 0 ]; then
     exit 1
   fi
@@ -889,6 +1015,12 @@ if [ -n "${CONTROL_PLANE_VIP}" ]; then
 fi
 log "allowlisting ${expected_nodes} EK thumbprint(s)"
 
+# The file `bootstrap site` runs on, and the env options of its run.
+BOOTSTRAP_FILE="${RENDERED_SITESPEC}"
+BOOTSTRAP_ENV=()
+if [ "${SEED_BUNDLE}" = 1 ]; then
+  stage_seed_bundle
+fi
 
 if [ -n "${CONTROL_PLANE_VIP}" ]; then
   log "starting the FRR BGP speaker for control-plane VIP ${CONTROL_PLANE_VIP}"
@@ -902,7 +1034,7 @@ fi
 # leftover from an interrupted run has to go first.
 rm -f "${ETCD_KEY_FILE}" "${KNOWN_SECRETS_FILE}"
 
-log "running: nvkectl bootstrap site -f ${RENDERED_SITESPEC} --keep-bootstrap-cluster --timeout 15m" \
+log "running: nvkectl bootstrap site -f ${BOOTSTRAP_FILE} --keep-bootstrap-cluster --timeout 15m" \
   "via the e2e_bootstrap TestE2E_ tests" \
   "(NVKECTL_NVKE_CONTROLLER_IMAGE=${NVKECTL_NVKE_CONTROLLER_IMAGE}," \
   "NVKECTL_CAPI_PROVISIONED_IMAGE=${NVKECTL_CAPI_PROVISIONED_IMAGE})"
@@ -944,9 +1076,9 @@ case "${listed_tests}" in
   *) fail "no TestE2E_ test in the bootstrap test package: the lane would report success without bootstrapping anything" ;;
 esac
 
-setsid env \
+setsid env ${BOOTSTRAP_ENV[@]+"${BOOTSTRAP_ENV[@]}"} \
   NVKECTL="${NVKECTL}" \
-  NVKECTL_E2E_SITESPEC="${RENDERED_SITESPEC}" \
+  NVKECTL_E2E_SITESPEC="${BOOTSTRAP_FILE}" \
   NVKECTL_E2E_BOOTSTRAP_LOG="${BOOTSTRAP_LOG}" \
   NVKECTL_E2E_KUBECONFIG_OUT="${TENANT_KUBECONFIG}" \
   NVKECTL_E2E_ENCRYPTION_KEY_OUT="${ETCD_KEY_FILE}" \
@@ -1282,14 +1414,19 @@ check_saved_key_matches_nodes "${ETCD_KEY_FILE}" "${control_plane_containers[@]}
 #     /etc/kubernetes/admin.conf exists, and it leaves a marker so that a rerun
 #     after a join retry skips that check and still succeeds
 #   - the marker exists
-for node in "${control_plane_containers[@]}"; do
-  content="$(nerdctl exec "${node}" cat "${HOST_CUSTOMIZATION_PATH}")"
-  [ "${content}" = "${HOST_CUSTOMIZATION_EDITED}" ] ||
-    fail "${node}:${HOST_CUSTOMIZATION_PATH} is '${content}', want '${HOST_CUSTOMIZATION_EDITED}'"
-  nerdctl exec "${node}" test -e "${HOST_CUSTOMIZATION_MARKER}" ||
-    fail "${node}:${HOST_CUSTOMIZATION_MARKER} is missing: the command did not run before kubeadm"
-done
-log "PASS: host customization wrote and edited ${HOST_CUSTOMIZATION_PATH} on every control-plane node"
+#
+# The seed bundle run has no host customization: a management plane document
+# cannot hold one.
+if [ "${SEED_BUNDLE}" != 1 ]; then
+  for node in "${control_plane_containers[@]}"; do
+    content="$(nerdctl exec "${node}" cat "${HOST_CUSTOMIZATION_PATH}")"
+    [ "${content}" = "${HOST_CUSTOMIZATION_EDITED}" ] ||
+      fail "${node}:${HOST_CUSTOMIZATION_PATH} is '${content}', want '${HOST_CUSTOMIZATION_EDITED}'"
+    nerdctl exec "${node}" test -e "${HOST_CUSTOMIZATION_MARKER}" ||
+      fail "${node}:${HOST_CUSTOMIZATION_MARKER} is missing: the command did not run before kubeadm"
+  done
+  log "PASS: host customization wrote and edited ${HOST_CUSTOMIZATION_PATH} on every control-plane node"
+fi
 
 # hello_world_served is the stage 5 condition. whoami answers with the request
 # it received, so "Hostname:" in the body is the pod talking, not Traefik's own
