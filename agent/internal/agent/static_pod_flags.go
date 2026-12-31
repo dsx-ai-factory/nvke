@@ -129,13 +129,30 @@ func flagValueIn(list []string, name string) (string, bool) {
 		case strings.HasPrefix(e, pfx):
 			return strings.TrimPrefix(e, pfx), true
 		case e == flag:
-			if i+1 < len(list) && !strings.HasPrefix(list[i+1], "-") {
+			if valueFollows(list, i) {
 				return list[i+1], true
 			}
 			return "", true
 		}
 	}
 	return "", false
+}
+
+// valueFollows reports whether list[i], a split-form flag, is followed by its
+// value. The next token is another flag only when it looks like one: "--name",
+// or a single dash and a letter ("-v"). Anything else, such as "-" or "-1", is a
+// value; treating every "-" prefix as a flag broke round-tripping those (#2482).
+func valueFollows(list []string, i int) bool {
+	if i+1 >= len(list) {
+		return false
+	}
+	next := list[i+1]
+	if strings.HasPrefix(next, "--") {
+		return false
+	}
+	isShortFlag := len(next) > 1 && next[0] == '-' &&
+		('a' <= next[1] && next[1] <= 'z' || 'A' <= next[1] && next[1] <= 'Z')
+	return !isShortFlag
 }
 
 // applySetFlag ensures --<name>=<value> is present exactly once, reconciling the
@@ -182,7 +199,7 @@ func setFlagIfPresent(list []string, name, value string) ([]string, bool) {
 			// (--name with no value token, or followed by the next flag) is
 			// normalized to token form in place so we neither clobber the next
 			// flag nor append a duplicate.
-			if i+1 < len(list) && !strings.HasPrefix(list[i+1], "-") {
+			if valueFollows(list, i) {
 				list[i+1] = value
 			} else {
 				list[i] = want
@@ -206,7 +223,7 @@ func removeFlag(cmd []string, name string) []string {
 		if e == flag {
 			// Split form: also skip a following value token that is not itself
 			// a flag (a bare boolean flag has no value token to consume).
-			if i+1 < len(cmd) && !strings.HasPrefix(cmd[i+1], "-") {
+			if valueFollows(cmd, i) {
 				i++
 			}
 			continue
