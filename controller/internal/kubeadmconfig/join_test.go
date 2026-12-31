@@ -241,6 +241,43 @@ func TestNewJoinConfigFromString(t *testing.T) {
 			wantErr:    ErrMissingCertificateKey,
 		},
 		{
+			name:       "token followed by a flag",
+			nodeIP:     "10.0.0.2",
+			nodeName:   "cp-1",
+			joinString: "kubeadm join 1.2.3.4:6443 --token --control-plane --discovery-token-ca-cert-hash sha256:123456",
+			wantErr:    ErrMissingToken,
+		},
+		{
+			name:       "hash followed by a flag",
+			nodeIP:     "10.0.0.2",
+			nodeName:   "cp-1",
+			joinString: "kubeadm join 1.2.3.4:6443 --token abcdef --discovery-token-ca-cert-hash --control-plane --certificate-key certkey123",
+			wantErr:    ErrMissingHash,
+		},
+		{
+			name:       "certificate key followed by a flag",
+			nodeIP:     "10.0.0.2",
+			nodeName:   "cp-1",
+			joinString: "kubeadm join 1.2.3.4:6443 --control-plane --certificate-key --token abcdef --discovery-token-ca-cert-hash sha256:123456",
+			wantErr:    ErrMissingCertificateKey,
+		},
+		{
+			name:       "worker certificate key followed by a flag",
+			nodeIP:     "10.0.0.1",
+			nodeName:   "worker-1",
+			joinString: "kubeadm join 1.2.3.4:6443 --certificate-key --token abcdef --discovery-token-ca-cert-hash sha256:123456",
+			want: &JoinConfig{
+				APIServerEndpoint:        "1.2.3.4:6443",
+				Token:                    "abcdef",
+				DiscoveryTokenCACertHash: "sha256:123456",
+				NodeName:                 "worker-1",
+				NodeIP:                   "10.0.0.1",
+				NodeTaints: []constants.NodeTaint{
+					constants.NodeTaintProvisioning(),
+				},
+			},
+		},
+		{
 			name:       "missing node name",
 			nodeIP:     "10.0.0.1",
 			nodeName:   "",
