@@ -23,6 +23,7 @@ manager:
     repository: cluster-service-manager
     tag: dev
   infrastructureTemplateConfigMap: ""
+  infrastructureTemplateNamespace: ""
   nodeSelector: {}
   nvkeController:
     endpoint: ""
