@@ -125,16 +125,23 @@ path until its switch-over (phase 6 of #2677). With the switch on, the suite is
 also the build's only apt origin (#2213): `provision.sh` removes the installer's
 Ubuntu sources (`/etc/apt/sources.list` and everything in `sources.list.d` but
 the catalog's `nke-local.list`) before it installs anything, so the finished image
-keeps one apt source, the signed Kubernetes catalog. The installer itself still
-reads the snapshot or the archive; that half is the follow-up. The suite
+keeps one apt source, the signed Kubernetes catalog. The installer reads the
+suite too: `scripts/serve-installer-suite.py` serves `artifacts/debs` from the
+host's loopback for the length of the Packer build, and the autoinstall's
+`apt.primary`, `apt.security` and `sources_list` name it, as one dist
+(`nvke-<version>`, component `main`) with the suite's armored public key inline
+in `Signed-By:`. The guest reaches it at `10.0.2.2`, QEMU user networking's
+address for the host. The build VM reads no Ubuntu archive or snapshot; the
+base system still comes from the ISO. The suite
 holds the release lock's set (`fetch-artifacts.sh` runs with `PUBLISH_LOCKED=1`),
 and `provision.sh` marks every installed package auto, installs `nvke-node-base`,
 which is built for the image's architecture and names its kernel and
 bootloader, and the roots `nvke-os roots` lists for the image's layout (the
 layout's own packages, which the base cannot name), marks them manual, purges the installer's kernel when the lock replaced it, and
 lets the final autoremove remove the rest. The autoinstall then installs only
-`lvm2` and, on FDE, the LUKS packages. Bake with `UBUNTU_SOURCE=snapshot`: at the
-snapshot the lock names, the suite and the Ubuntu source serve the same versions.
+`lvm2` and, on FDE, the LUKS packages, and its kernel, the spec's, from the
+suite. `UBUNTU_SOURCE` and `UBUNTU_SNAPSHOT` no longer change what a switched-on
+build installs: the lock names the snapshot its Ubuntu packages come from.
 `boot-smoke` follows the same default, so it fails if `nvke-node-base` is missing
 instead of skipping its checks. Defaulting the switch on rests on the A/B
 comparison below; the pull request that did it links the results.
@@ -455,6 +462,15 @@ by default) passes; the reason is in the installer's serial log. Provisioning
 uploads `image-tests/test_ubuntu_snapshot.py` and `image-tests/test_suite_origin.py`
 (the one `INSTALL_FROM_SUITE=1` runs), so a caller that stages the project must
 include both.
+
+`installer_suite_uri`, `installer_suite` and `installer_suite_key_file` are
+optional, and unset by default. Set together, with `install_from_suite=true`,
+they point the installer at the build's signed suite instead of
+`ubuntu_source` (#2213): the suite's URI as the guest sees it, its one dist,
+and its ASCII-armored public key. The caller serves the suite for the length
+of the build; the Make targets run `scripts/serve-installer-suite.py`, which
+does that and sets all three. Setting the URI without `install_from_suite`, the
+suite or the key is an `Invalid index` diagnostic for `local.installer_suite_uris`.
 
 The Make targets accept `SSH_PRIVATE_KEY_FILE` and `SSH_PUBLIC_KEY_FILE` as an
 optional pair. When both are set, they must be absolute paths. Make verifies

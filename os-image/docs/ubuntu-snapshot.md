@@ -53,9 +53,12 @@ not publish a release off that service.
 ## With `INSTALL_FROM_SUITE=1`
 
 The build's signed suite holds the release lock's set, and it is the only origin
-(#2213): `provision.sh` removes the installer's Ubuntu sources before it
-installs anything, and the image keeps the Kubernetes catalog as its one apt
-source. `test_suite_origin.py` replaces the snapshot test below for such a build.
+(#2213). The installer reads it from the host, where the Make targets serve it
+for the build (`scripts/serve-installer-suite.py`), so neither the snapshot nor
+the archive is a source of the build VM, and `ubuntu_source` does not apply.
+The lock names the snapshot the suite's Ubuntu packages were fetched from.
+`provision.sh` removes the installer's sources before it installs anything,
+and the image keeps the Kubernetes catalog as its one apt source. `test_suite_origin.py` replaces the snapshot test below for such a build.
 It checks that apt reads only the suite and the catalog, and that every installed
 version is served by one of them. That is membership, not provenance. Everything
 below describes `INSTALL_FROM_SUITE=0`.

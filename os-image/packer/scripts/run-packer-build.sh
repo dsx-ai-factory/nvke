@@ -19,6 +19,11 @@ set -- "${@:1:$#-1}" \
   -var "efi_firmware_code=${OVMF_CODE:-$EFI_CODE_DEFAULT}" \
   -var "efi_firmware_vars=${OVMF_VARS_TEMPLATE:-$EFI_VARS_DEFAULT}" \
   "${template}"
+# INSTALLER_SUITE names the build's signed suite, which the installer then reads
+# alone (#2213), served from the host for the build.
+if [[ -n "${INSTALLER_SUITE:-}" ]]; then
+  set -- "${PYTHON:-python3}" "$(dirname "${BASH_SOURCE[0]}")/serve-installer-suite.py" "${INSTALLER_SUITE}" -- "$@"
+fi
 
 status=0
 "$@" || status=$?

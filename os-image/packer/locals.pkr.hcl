@@ -37,6 +37,18 @@ locals {
   # Every Ubuntu source the installer and the installed system use (#2206).
   ubuntu_snapshot_uri = "${var.ubuntu_snapshot_base_url}/${var.ubuntu_snapshot}"
 
+  # Indexing fails validation when the installer is pointed at a suite without
+  # install_from_suite, which fills it with the locked set, or without its name and key.
+  installer_suite_uris = {
+    for uri in [var.installer_suite_uri] : "uri" => uri
+    if uri == "" || (var.install_from_suite && var.installer_suite != "" && var.installer_suite_key_file != "")
+  }
+  installer_suite_uri = local.installer_suite_uris["uri"]
+  # The armored key as deb822 continuation lines, a blank line written " .".
+  installer_suite_key = local.installer_suite_uri == "" ? "" : join("\n", [
+    for line in split("\n", trimspace(file(var.installer_suite_key_file))) : line == "" ? " ." : " ${line}"
+  ])
+
   # The requested architecture is validated against the authenticated material
   # manifest before it selects QEMU, firmware, console, and guest packages.
   # ARM uses virt, AAVMF, the PL011 serial console, and an NVIDIA 64K-page

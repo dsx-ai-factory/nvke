@@ -225,7 +225,9 @@ KERNEL_PACKAGE ?= $(if $(filter hvf,$(ACCELERATOR)),linux-generic,)
 # wrapper receives the whole `packer build ... TEMPLATE` command, inserts the
 # firmware -var flags in front of the template, which Packer requires last, and
 # retries once when a neighbour pod's qemu postinst closed /dev/kvm under QEMU.
+# INSTALL_FROM_SUITE=1 also has it serve the suite to the installer (#2213).
 PACKER_BUILD = ARCH=$(ARCH) ACCELERATOR=$(ACCELERATOR) REQUIRE_ACCELERATION=$(REQUIRE_ACCELERATION) \
+	$(if $(filter 1,$(INSTALL_FROM_SUITE)),INSTALLER_SUITE="$(ARTIFACTS)/debs") \
 	./scripts/run-packer-build.sh $(PACKER) build
 
 .PHONY: os-image-fde os-image-non-fde _os-image-fde _os-image-non-fde preflight init-packer init-fde init-non-fde validate-packer ssh-key prepare-ssh-key prepare-image-build prepare-installer-iso prepare-artifacts prepare-packer-inputs clean clean-packer-scratch clean-fde-output clean-non-fde-output check-deps check-source collect-qcow2-fde collect-qcow2-non-fde check-acceleration

@@ -45,6 +45,9 @@ source "qemu" "nvke-fde" {
       ubuntu_source             = var.ubuntu_source
       ubuntu_snapshot_uri       = local.ubuntu_snapshot_uri
       install_from_suite        = var.install_from_suite
+      installer_suite_uri       = local.installer_suite_uri
+      installer_suite           = var.installer_suite
+      installer_suite_key       = local.installer_suite_key
     })
     "/meta-data" = "instance-id: nke-packer-fde\nlocal-hostname: nke-packer-fde\n"
   }
