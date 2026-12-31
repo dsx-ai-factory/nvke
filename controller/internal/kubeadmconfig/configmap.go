@@ -413,7 +413,8 @@ func EtcdQuotaFromClusterConfiguration(clusterConfigYAML []byte) (string, error)
 
 // SetKubernetesVersionInClusterConfiguration sets kubernetesVersion to a
 // normalized v-prefixed X.Y.Z value while preserving the document's kubeadm API
-// shape. It rejects the same non-release formats as the replaced runbook.
+// shape. It rejects the same non-release formats as the replaced runbook, and
+// any component with a leading zero, which version.ParseGeneric refuses.
 func SetKubernetesVersionInClusterConfiguration(clusterConfigYAML []byte, version string) ([]byte, bool, error) {
 	normalized, err := normalizeKubernetesVersion(version)
 	if err != nil {
@@ -453,7 +454,7 @@ func normalizeKubernetesVersion(version string) (string, error) {
 		return "", fmt.Errorf("invalid Kubernetes version %q: expected X.Y.Z or vX.Y.Z", version)
 	}
 	for _, part := range parts {
-		if part == "" {
+		if part == "" || (len(part) > 1 && part[0] == '0') {
 			return "", fmt.Errorf("invalid Kubernetes version %q: expected X.Y.Z or vX.Y.Z", version)
 		}
 		for _, char := range part {
