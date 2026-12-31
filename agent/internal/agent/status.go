@@ -5,11 +5,14 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/Masterminds/semver/v3"
 )
@@ -18,6 +21,7 @@ type RealPersister struct{}
 
 type JSONFilePersister struct {
 	Path string
+	mu   sync.Mutex
 }
 
 type NodeStatus struct {
@@ -60,6 +64,10 @@ type NodeStatus struct {
 	// InstalledPackages is the dpkg list of installed packages, refreshed after InstallPackages
 	// and RemovePackages succeed (same source as ListPackages).
 	InstalledPackages []InstalledDebPackage `json:"installedPackages"`
+
+	// PersistGeneration orders status writes. A snapshot taken earlier must not
+	// replace a state file that a later writer has already saved.
+	PersistGeneration uint64 `json:"persistGeneration,omitempty"`
 }
 
 func cloneNodeStatus(status *NodeStatus) NodeStatus {
@@ -197,13 +205,50 @@ type Script struct {
 	Output     string `json:"output"`
 }
 
-// flushStatus persists/logs a *snapshot only* (NO WRITES here).
+// flushStatus saves the handler snapshot. When the live status is newer, the
+// handler still wins the outcome fields below, and bundles, scripts, operations,
+// and installed packages stay with the newer status. The saved generation is one
+// past the newer value, so this write is not dropped and later saves are not
+// left behind the file. An existing status object stays in place, so a caller
+// that already holds that pointer still writes the fields it assigns later.
 func (s *NodeAgentServer) flushStatus(ns *NodeStatus) {
 	s.mu.Lock()
-	*s.NodeStatus = cloneNodeStatus(ns)
+	incoming := cloneNodeStatus(ns)
+	if s.NodeStatus == nil {
+		s.NodeStatus = &incoming
+	} else if incoming.PersistGeneration >= s.NodeStatus.PersistGeneration {
+		*s.NodeStatus = incoming
+	} else {
+		applyHandlerOutcome(s.NodeStatus, &incoming)
+	}
+	s.NodeStatus.PersistGeneration++
 	statusCopy := cloneNodeStatus(s.NodeStatus)
 	s.mu.Unlock()
 	s.Persister.Persist(&statusCopy) //nolint:errcheck
+}
+
+// applyHandlerOutcome copies a long-running handler's outcome onto a newer
+// status. The handler wins these fields when both changed them. Collections
+// on the newer status are left alone.
+func applyHandlerOutcome(newer, handler *NodeStatus) {
+	if newer == nil || handler == nil {
+		return
+	}
+	newer.Status = handler.Status
+	newer.ErrorMessage = handler.ErrorMessage
+	newer.CurrentMessage = handler.CurrentMessage
+	newer.Phase = handler.Phase
+	newer.Role = handler.Role
+	newer.IsMaster = handler.IsMaster
+	newer.ListenStatus = handler.ListenStatus
+	newer.KubeadmStatus = handler.KubeadmStatus
+	newer.KubeadmErrorMessage = handler.KubeadmErrorMessage
+	newer.KubeadmVersion = handler.KubeadmVersion
+	newer.CNIPlugin = handler.CNIPlugin
+	newer.CNIPluginVersion = handler.CNIPluginVersion
+	newer.CNIPluginStatus = handler.CNIPluginStatus
+	newer.JoinInfo = handler.JoinInfo
+	newer.CompletedPhases = cloneStringSlice(handler.CompletedPhases)
 }
 
 func (s *NodeAgentServer) UpdateState() {
@@ -229,6 +274,10 @@ func (s *NodeAgentServer) UpdateState() {
 	s.mu.Unlock()
 }
 
+// LoadFromStateFile reads the node state file. A missing, empty, or invalid
+// file returns an error. Startup logs that error and keeps a fresh status.
+// Persist then moves an unreadable file aside and writes the current snapshot,
+// so a bad file does not block later saves.
 func (p *JSONFilePersister) LoadFromStateFile() (*NodeStatus, error) {
 	var status NodeStatus
 	slog.Info("loading state file", "path", p.Path)
@@ -271,8 +320,36 @@ func (p *JSONFilePersister) LoadFromStateFile() (*NodeStatus, error) {
 	return &status, nil
 }
 
+// Persist writes status atomically. A newer file on disk keeps its fields.
+// An unreadable file is moved aside so this snapshot can replace it.
 func (p *JSONFilePersister) Persist(status *NodeStatus) error {
-	data, err := json.MarshalIndent(status, "", "  ")
+	if status == nil {
+		return fmt.Errorf("node status is nil")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	stored, err := p.readStoredStatus()
+	if err != nil {
+		var parseErr *stateFileParseError
+		if !errors.As(err, &parseErr) {
+			slog.Error("failed to read state file", "path", p.Path, "err", err)
+			return err
+		}
+		if err := moveUnreadableStateFile(p.Path); err != nil {
+			slog.Error("failed to move unreadable state file", "path", p.Path, "err", err)
+			return err
+		}
+		stored = nil
+	}
+	toWrite := status
+	if stored != nil && stored.PersistGeneration > status.PersistGeneration {
+		merged := cloneNodeStatus(stored)
+		applyUnfinishedOperations(&merged, status)
+		toWrite = &merged
+	}
+
+	data, err := json.MarshalIndent(toWrite, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal JSON: %w", err)
 	}
@@ -313,8 +390,78 @@ func (p *JSONFilePersister) Persist(status *NodeStatus) error {
 	return nil
 }
 
+// readStoredStatus returns the status file. A missing or empty file is not an error.
+func (p *JSONFilePersister) readStoredStatus() (*NodeStatus, error) {
+	data, err := os.ReadFile(p.Path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read state file: %w", err)
+	}
+	if len(data) == 0 {
+		return nil, nil
+	}
+	var status NodeStatus
+	if err := json.Unmarshal(data, &status); err != nil {
+		return nil, &stateFileParseError{err: err}
+	}
+	return &status, nil
+}
+
+// stateFileParseError is a state file that is not valid JSON.
+type stateFileParseError struct {
+	err error
+}
+
+func (e *stateFileParseError) Error() string {
+	return fmt.Sprintf("parse state file: %v", e.err)
+}
+
+func (e *stateFileParseError) Unwrap() error {
+	return e.err
+}
+
+// moveUnreadableStateFile renames a state file that Persist cannot parse.
+// A later save then writes the current snapshot in its place.
+func moveUnreadableStateFile(path string) error {
+	dest := path + ".unreadable"
+	if _, err := os.Stat(dest); err == nil {
+		dest = fmt.Sprintf("%s.unreadable.%d", path, time.Now().UnixNano())
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("check aside path for state file: %w", err)
+	}
+	if err := os.Rename(path, dest); err != nil {
+		return fmt.Errorf("move unreadable state file: %w", err)
+	}
+	slog.Warn("moved unreadable state file aside", "from", path, "to", dest)
+	return nil
+}
+
+// applyUnfinishedOperations copies an older operation onto newer when newer
+// does not have it, or when the older operation finished and newer has not.
+func applyUnfinishedOperations(newer, older *NodeStatus) {
+	if newer == nil || older == nil {
+		return
+	}
+	if newer.NodeAgentOperations == nil {
+		newer.NodeAgentOperations = map[string]NodeAgentOperation{}
+	}
+	for id, op := range older.NodeAgentOperations {
+		current, ok := newer.NodeAgentOperations[id]
+		if ok && (nodeAgentOperationTerminal(current.Phase) || !nodeAgentOperationTerminal(op.Phase)) {
+			continue
+		}
+		newer.NodeAgentOperations[id] = op
+	}
+}
+
 func (s *NodeAgentServer) PersistNodeStatus() {
 	s.mu.Lock()
+	if s.NodeStatus == nil {
+		s.NodeStatus = &NodeStatus{}
+	}
+	s.NodeStatus.PersistGeneration++
 	statusCopy := cloneNodeStatus(s.NodeStatus)
 	s.mu.Unlock()
 

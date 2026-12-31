@@ -313,6 +313,10 @@ func (n *NodeAgentServer) ensureNodeAgentOperationStateLocked() {
 }
 
 func (n *NodeAgentServer) nodeStatusSnapshotLocked() NodeStatus {
+	if n.NodeStatus == nil {
+		return NodeStatus{}
+	}
+	n.NodeStatus.PersistGeneration++
 	return cloneNodeStatus(n.NodeStatus)
 }
 

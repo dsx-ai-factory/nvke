@@ -149,6 +149,9 @@ func (s *NodeAgentServer) refreshNodeStatusInstalledPackages(ctx context.Context
 	}
 	s.mu.Lock()
 	s.NodeStatus.InstalledPackages = list
+	// An in-flight snapshot copied an older generation. Advance this one so
+	// that snapshot cannot replace the refreshed package list.
+	s.NodeStatus.PersistGeneration++
 	ns := *s.NodeStatus
 	s.mu.Unlock()
 	if err := s.Persister.Persist(&ns); err != nil {
