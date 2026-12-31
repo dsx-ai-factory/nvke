@@ -126,12 +126,18 @@ func setupWithManager(ctx SpecContext, tc *fixture.Case, nvkeControllerClient NV
 		Controller: config.Controller{SkipNameValidation: new(true)},
 	})
 	Expect(err).NotTo(HaveOccurred())
+	// Reuse fixture data as the startup-loaded template configuration.
+	var template corev1.ConfigMap
+	Expect(tc.Client.Get(ctx, client.ObjectKey{Namespace: testNamespace, Name: "infra-template"}, &template)).To(Succeed())
 	reconciler := &NVKEClusterReconciler{
-		Client:                     mgr.GetClient(),
-		NVKEController:             nvkeControllerClient,
-		PollInterval:               pollInterval,
-		InfraTemplateConfigMapName: "infra-template",
-		ControllerNamespace:        testNamespace,
+		Client:         mgr.GetClient(),
+		NVKEController: nvkeControllerClient,
+		PollInterval:   pollInterval,
+		InfrastructureTemplates: map[string]string{
+			"cluster.tpl":      template.Data[clusterTemplateKey],
+			"controlplane.tpl": template.Data[controlPlaneTemplateKey],
+			"nodepool.tpl":     template.Data[nodePoolTemplateKey],
+		},
 	}
 	wrap := func(next reconcile.Reconciler) reconcile.Reconciler {
 		return reconcile.Func(func(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {

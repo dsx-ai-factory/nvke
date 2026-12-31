@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-{{- if .Values.state.enabled }}
 {{- range .Values.state.configMaps }}
+{{- $runtimeTemplate := and $.Values.controller.enabled $.Values.manager.enabled (eq .name $.Values.manager.infrastructureTemplateConfigMap) (eq .namespace $.Release.Namespace) }}
+{{- if or $.Values.state.enabled $runtimeTemplate }}
 ---
 apiVersion: v1
 kind: ConfigMap

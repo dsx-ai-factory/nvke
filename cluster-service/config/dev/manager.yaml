@@ -32,7 +32,7 @@ spec:
         - --leader-election-namespace=$(POD_NAMESPACE)
         - --health-probe-bind-address=:8081
         - --metrics-bind-address=:8443
-        - --infra-template-configmap=cluster-service-infra-templates
+        - --infra-template-dir=/etc/cluster-service-infra
         - --nvke-controller-endpoint=http://nvke-controller.nvke-controller.svc.cluster.local:8080/api
         - --nvke-controller-token-file=/var/run/secrets/nvke-controller/token
         - --zap-log-level=debug
@@ -67,10 +67,16 @@ spec:
             cpu: 500m
             memory: 128Mi
         volumeMounts:
+        - name: infrastructure-templates
+          mountPath: /etc/cluster-service-infra
+          readOnly: true
         - name: nvke-controller-token
           mountPath: /var/run/secrets/nvke-controller
           readOnly: true
       volumes:
+      - name: infrastructure-templates
+        configMap:
+          name: infra-templates
       - name: nvke-controller-token
         projected:
           sources:

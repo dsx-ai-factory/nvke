@@ -213,6 +213,7 @@
           }
         },
         "infrastructureTemplateConfigMap": {
+          "description": "Template ConfigMap mounted from the manager release namespace on the runtime cluster.",
           "type": "string",
           "maxLength": 253,
           "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"

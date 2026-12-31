@@ -31,13 +31,24 @@ helm template cluster-service chart --namespace cluster-service-system -f config
 ```
 
 The sample delivers a development infrastructure template ConfigMap through
-`state.configMaps`, a list of objects with `name`, `namespace` and `data`.
-The example puts it in the manager's operator-owned `cluster-service-system`
-namespace. Replace its contents with templates for your provider. Go template
-expressions inside those strings remain literal for the manager to interpret.
-`manager.infrastructureTemplateConfigMap` names that ConfigMap; the manager reads
-it from its pod namespace. When reusing state, publish it on the datastore before
-creating tenant clusters.
+`state.configMaps`, a list of objects with `name`, `namespace` and `data`. Replace
+its contents with templates for your provider, preserving literal Go template expressions.
+
+The manager mounts `manager.infrastructureTemplateConfigMap` from its own cluster
+and release namespace, including with a remote datastore. It loads `cluster.tpl`,
+`controlplane.tpl` and `nodepool.tpl` once at startup and rejects missing, empty or
+syntactically invalid templates. Direct manager runs select the directory with
+`--infra-template-dir`. The manager needs no ConfigMap API permissions.
+
+When the referenced ConfigMap is supplied through `state.configMaps` in the runtime
+release, the chart delivers it even with `state.enabled=false` and adds a content
+checksum to the manager's pod template, so template changes trigger a rollout.
+For a ConfigMap managed independently, publish it in the manager's namespace and
+restart the manager after changes:
+
+```sh
+kubectl -n "${HELM_NAMESPACE:?}" rollout restart deployment/cluster-service-controller-manager
+```
 
 Set `manager.image.repository` and `manager.image.tag` to a published image,
 or use a digest reference as the repository. Set `manager.nvkeController.endpoint`
@@ -352,7 +363,7 @@ roles without bindings, so permissions can be supplied independently.
 For a controller on another cluster:
 
 ```sh
-helm template cluster-service chart --namespace cluster-service-system -f config/samples/remote-controller-values.yaml > controller.yaml
+helm template cluster-service chart --namespace cluster-service-system -f config/samples/runtime-values.yaml -f config/samples/remote-controller-values.yaml > controller.yaml
 ```
 
 Create the referenced Secret in the controller's namespace before installation.
@@ -367,8 +378,8 @@ the runtime and datastore clusters.
 defaults to the Helm release namespace. `manager.stateNamespace` selects the
 manager's election namespace, defaulting to `state.namespace` or the release
 namespace. They must agree in a combined installation. Tenant requests use
-API-managed tenant namespaces. Infrastructure templates stay in the operator-owned
-namespace; release catalog resources are cluster-scoped.
+API-managed tenant namespaces. Infrastructure templates stay in the manager's runtime namespace; release catalog
+resources are cluster-scoped on the datastore.
 Any overridden namespace must exist. Rendering validates references and namespace
 agreement; external objects and caller permissions require installation checks.
 

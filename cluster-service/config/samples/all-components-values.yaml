@@ -11,7 +11,7 @@ state:
     - name: infra-templates
       namespace: cluster-service-system
       data:
-        clusterTmpl: |
+        cluster.tpl: |
           {
             "cluster": {
               "apiVersion": "infrastructure.cluster.x-k8s.io/v1beta2",
@@ -19,7 +19,7 @@ state:
               "spec": {}
             }
           }
-        controlplaneTmpl: |
+        controlplane.tpl: |
           {
             "bootstrapFiles": {{ .BootstrapFilesJSON }},
             "preKubeadmCommands": {{ .PreBootstrapCommandsJSON }},
@@ -42,7 +42,7 @@ state:
               }
             }
           }
-        nodepoolTmpl: |
+        nodepool.tpl: |
           {
             "bootstrapFiles": {{ .BootstrapFilesJSON }},
             "preKubeadmCommands": {{ .PreBootstrapCommandsJSON }},
