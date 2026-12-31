@@ -253,10 +253,16 @@ func TestPatchNodePoolErrors(t *testing.T) {
 			wantErr: `unknown field "maxSurge"; nvkectl can set desiredNodeCount`,
 		},
 		{
+			name:    "patch carries a miscapitalized nico field",
+			seeds:   []seed{{clusterName: "alpha", name: "gpu-workers", desiredNodeCount: 3}},
+			args:    []string{"gpu-workers", "-c", "alpha", "--patch", "nico: {Release: v2}"},
+			wantErr: `unknown field "nico.Release"; nvkectl can set desiredNodeCount, nico.release`,
+		},
+		{
 			name:    "patch carries an unsupported nico field",
 			seeds:   []seed{{clusterName: "alpha", name: "gpu-workers", desiredNodeCount: 3}},
 			args:    []string{"gpu-workers", "-c", "alpha", "--patch", "nico: {instanceTypeID: 00000000-0000-0000-0000-000000000001}"},
-			wantErr: `unknown field "instanceTypeID"; nvkectl can set desiredNodeCount, nico.release`,
+			wantErr: `unknown field "nico.instanceTypeID"; nvkectl can set desiredNodeCount, nico.release`,
 		},
 		{
 			// Left to reach the controller, a null comes back as a validator message

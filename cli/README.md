@@ -98,6 +98,12 @@ Global flags: `--site <name>` overrides the active site for one invocation, `-v`
 enables debug logging, `--json-logs` emits logs as JSON. `cluster` and `clusters`
 are aliases on `get`, `create`, `patch` and `delete`.
 
+Cluster and node pool create and patch commands check API field names before
+sending a request. When upgrading `nvkectl`, correct the capitalization in
+existing manifests. If a manifest contains both `desiredNodeCount: 1` and
+`desiredNodecount: 4`, keep only `desiredNodeCount` with the intended value.
+User-defined map keys, such as label names, retain their spelling.
+
 ## Authenticating to CWE
 
 `nvkectl config set-site` command configures the management-cluster kubeconfig with the site.

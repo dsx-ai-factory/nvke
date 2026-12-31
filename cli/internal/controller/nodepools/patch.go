@@ -4,7 +4,6 @@
 package nodepools
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -157,9 +156,7 @@ func loadPatchNodePoolRequest(cmd *cobra.Command, patch, patchFile string) ([]by
 	}
 
 	var validate supportedFields
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&validate); err != nil {
+	if err := util.DecodeRequestJSON(data, &validate); err != nil {
 		return nil, fmt.Errorf("validating patch: %w; nvkectl can set %s",
 			err, strings.Join(settableFields(), ", "))
 	}

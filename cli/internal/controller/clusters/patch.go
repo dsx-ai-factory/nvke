@@ -4,7 +4,6 @@
 package clusters
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 
@@ -105,9 +104,7 @@ func loadPatchClusterRequest(cmd *cobra.Command, patch, patchFile string) ([]byt
 	}
 
 	var validate api.UpdateClusterRequest
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&validate); err != nil {
+	if err := util.DecodeRequestJSON(data, &validate); err != nil {
 		return nil, fmt.Errorf("validating patch: %w", err)
 	}
 	return data, nil

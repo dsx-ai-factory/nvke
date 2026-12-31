@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"k8s.io/apimachinery/pkg/util/validation"
-	kjson "sigs.k8s.io/json"
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/util"
 	internalv1 "github.com/dsx-ai-factory/nvke/controller/k8s-apis/v1"
@@ -156,9 +155,5 @@ func decodeStrict(raw, out any) error {
 	if err != nil {
 		return fmt.Errorf("encoding: %w", err)
 	}
-	strictErrs, err := kjson.UnmarshalStrict(b, out)
-	if err != nil {
-		return err
-	}
-	return errors.Join(strictErrs...)
+	return util.DecodeRequestJSON(b, out)
 }
