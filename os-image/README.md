@@ -267,8 +267,8 @@ the `spire-agent` .deb built at bake time out of
 [`packages/spire-agent/`](packages/spire-agent/), pinned by version and
 SHA-256 in its lock; the build installs that package into the image rather than
 dropping the upstream binaries in by hand, so a node ends up with the same
-artifact whichever path installed it. The build also installs the Calico
-manifests package that the agent uses during offline bootstrap.
+artifact whichever path installed it. Node images support OVN-Kubernetes only:
+no Calico package or payload is installed or offered by the local catalog.
 
 Open vSwitch is NVIDIA's DOCA build, `doca-openvswitch-switch`, in kernel mode,
 not Ubuntu's `openvswitch-switch`. Its debs come from NVIDIA's DOCA apt
@@ -339,8 +339,7 @@ and uses that suite twice:
   python3's `http.server` on `127.0.0.1`, on a port picked at run time, and
   adds `/etc/apt/sources.list.d/nvke-build.list` for its `main` component,
   `signed-by` the suite's key. apt installs `nvke-agent`, `nvke-node-identity`,
-  `spire-agent`, `doca-openvswitch-switch` and, when `main` offers any, the
-  Calico manifests package of its newest Calico stream by version, from it,
+  `spire-agent` and `doca-openvswitch-switch`,
   then `nvke-node-sysconfig`, which has to
   follow DOCA, and `nvke-node-boot`, with their other dependencies from the
   build's Ubuntu source. A missing one of these fails the build. Once the
@@ -412,7 +411,7 @@ packages. Its sibling `materials/` directory must contain:
 - `installer-iso`, the prepared installer ISO;
 - `image-inputs`, a tar archive whose root contains the same prepared files that Make
   stages in `packer/artifacts/`: `debs/`, the tree `nvke-os publish` built
-  for the image's architecture, and the seven provisioning files listed under
+  for the image's architecture, and the two provisioning files listed under
   `--source-files-dir` below. It holds no `nvke-agent.deb` and no flat
   `Packages` index; the agent is in the suite.
 
@@ -525,12 +524,12 @@ packer/scripts/patch-installer-iso.sh \
   /run/nke-image/installer.iso
 ```
 
-The `agent` binding is one bare `.deb` file. `calico`, `kubeadm-distro`, `ovn`,
+The `agent` binding is one bare `.deb` file. `kubeadm-distro`, `ovn`,
 `spire-agent`, `doca-ovs`, `nvke-node-sysconfig`, `nvke-node-boot`, and `nvke-node-identity` are uncompressed GNU/USTAR archives of flat regular `.deb`
 files, with filenames unique across all bindings. Only the optional root `.`
 directory entry is accepted; omit `Packages`, subdirectories, links, and PAX/GNU
-extended metadata headers. The package builders are `packages/cni-calico`,
-`packages/kubeadm-distro`, `packages/cni-ovn`, `packages/spire-agent`, `packages/doca-ovs`,
+extended metadata headers. The package builders are `packages/kubeadm-distro`,
+`packages/cni-ovn`, `packages/spire-agent`, `packages/doca-ovs`,
 `packages/nvke-node-sysconfig`, `packages/nvke-node-boot`, and `packages/nvke-node-identity`.
 Run their `debs` targets, each of which needs an absolute `OUT_DIR`, and archive
 only the resulting `.deb` files with
@@ -538,14 +537,20 @@ only the resulting `.deb` files with
 `packages/doca-ovs` also needs `UBUNTU_SERIES`: DOCA builds each Ubuntu release
 separately and its filenames do not say which, so the composer cannot catch a
 `doca-ovs` binding fetched for the wrong release.
+A caller at an older pin may leave a surplus `materials/calico`. The composer
+never opens, validates, stages or includes it. Calico packages hidden in any
+consumed binding are rejected by their Debian `Package` control field, even
+under an unrelated filename.
+
 The composer writes no flat `Packages` index. It publishes the agent and every
-bound deb with [`nvke-os publish`](#publish-the-local-apt-repository) as the
+consumed deb with [`nvke-os publish`](#publish-the-local-apt-repository) as the
 archive's `debs/`, the signed suite `nvke-<version>`, where `--version` is the
 image version as `git describe` prints it. So the runner puts `nvke-os`, built
 from `cmd/nvke-os` with `CGO_ENABLED=0`, on `PATH` with `reprepro`, `gpg` and
 `dpkg-deb`; the composer names each one that is missing before it reads any
-input. It passes publish no stream flags, and the stream locks from the
-`packages/` of the checkout it runs from, so publish selects every lock for
+input. It always passes `--without-calico`, no stream overrides, and the stream
+locks from the checkout's `packages/`, so publish selects every Kubernetes and
+OVN lock for
 `--architecture`, and the bindings must hold exactly one deb for each package
 those locks name
 ([What it publishes](#what-it-publishes)). The checkout and the materials
@@ -559,8 +564,7 @@ The composer reads each deb's `Package` and `Architecture` control fields with
 `nvke-agent`, the SPIRE binding must hold exactly one deb whose
 `Package` is `spire-agent`, the inputs exactly one whose `Package` is
 each of `doca-openvswitch-switch`, `nvke-node-sysconfig`, `nvke-node-boot` and
-`nvke-node-identity`, and at most one of each `nvke-cni-calico-manifests-<x>`,
-one per Calico stream.
+`nvke-node-identity`.
 
 `--source-files-dir` supplies the checkout's image-owned provisioning files:
 `99-disable-network-config.cfg` and `00-dhcp-all.yaml`. Both are required,
@@ -688,6 +692,8 @@ that:
 
 - `apt-get update` of `nke-local.list` alone succeeds with no warning or
   error, so the catalog verifies with the image's keyring;
+- no Calico package is installed, offered by the local catalog, or left in
+  the cached pool or provisioning payload, including debs with renamed files;
 - the installed `nvke-agent` is the published version, and every published
   stream installs from the catalog (`apt-get install --simulate`);
 - no apt source carries `trusted`, `allow-insecure`, `allow-weak` or
@@ -854,9 +860,8 @@ At every boot, `conntrack-tune.service` writes
 node's RAM: 600000 on nodes with 9375 MiB of RAM or more, less on smaller VMs.
 It only ever raises the kernel's values, and `systemd-sysctl` applies the file
 early in boot. `/usr/lib/sysctl.d/50-nvke-conntrack-timeouts.conf` sets
-TIME_WAIT to 60s. Both come from the `nvke-node-sysconfig` package. On Calico clusters kube-proxy re-sets the limit from the node's CPU
-count when it starts, which is lower than 600000 on nodes with 18 or fewer
-logical CPUs; see [SPEC.md](SPEC.md#conntrack-limits).
+TIME_WAIT to 60s. Both come from the `nvke-node-sysconfig` package.
+OVN-Kubernetes runs without kube-proxy; see [SPEC.md](SPEC.md#conntrack-limits).
 
 To check a node:
 
@@ -974,7 +979,7 @@ a build produced. `make -C os-image build` writes `os-image/bin/nvke-os`;
 `nvke-os-node` does not have the verb.
 
 ```bash
-nvke-os publish \
+nvke-os publish --without-calico \
   --debs /srv/nvke/debs \
   --out /srv/nvke/repo \
   --version "$(git describe --tags --always --dirty --match 'v*')" \
@@ -1005,8 +1010,10 @@ catalog deb in `--debs` that no selected lock names, so narrow `--debs` with
 the streams. With `--without-calico`, no Calico lock directory is needed;
 Kubernetes and OVN locks and debs remain required. Calico debs in `--debs`
 and Calico packages in the selected architecture's release lock are rejected,
-not silently omitted. This flag affects publishing only: the current image
-composer and bake still require Calico.
+not silently omitted. The image composer and both native and Nix package
+preparation always set this flag. `CALICO_VERSIONS` is ignored by image
+preparation. The standalone Calico package builder remains available for
+legacy consumers.
 
 `--version` must start with a letter or a digit and hold only letters, digits,
 `.`, `+`, `~` and `-` (`^[A-Za-z0-9][A-Za-z0-9.+~-]*$`). `git describe` output
@@ -1030,10 +1037,10 @@ The suite `nvke-<version>`, which is also its codename, has the architecture
   `nvke-cni-ovn-images-<s>` for each OVN lock `<s>.lock`, less any leading `v`.
   Each needs exactly one deb whose `Architecture` is `--arch`, not `all`: the
   locks are per architecture. Only the locks' file names are read.
-- `main` is every other deb, plus each Calico manifests deb, which is
-  therefore in both. The image installs the newest stream's at bake time
-  ([SPEC.md](SPEC.md)), while `kubernetes` holds each Calico stream whole,
-  manifests and images, for `nvke-agent` to install on request.
+- `main` is every other deb. When publishing for a legacy consumer without
+  `--without-calico`, each Calico manifests deb is also in `main` and
+  `kubernetes` holds both manifests and images. Node image builds always
+  exclude Calico.
 
 Without `--lock`, publish neither filters nor removes duplicates. Two debs of one `Package` in a
 component, or a deb whose `Architecture` is neither `--arch` nor `all`, is an
@@ -1312,9 +1319,9 @@ Today the tier proves:
   `END` marker lines when they run, so they run the code the bake runs. On a
   suite that `nvke-os publish` built from fixture debs for every locked stream
   but one, provisioning installs `nvke-agent`, whose postinst sees
-  `NKE_AGENT_SKIP_START=1`, `spire-agent`, `doca-openvswitch-switch` and a
-  Calico manifests package from the build-only source, then leaves no HTTP
-  server, no source naming `127.0.0.1` and no `trusted=yes` source.
+  `NKE_AGENT_SKIP_START=1`, `spire-agent` and `doca-openvswitch-switch`
+  from the build-only source, with zero Calico packages installed or cached,
+  then leaves no HTTP server, no source naming `127.0.0.1` and no `trusted=yes` source.
   `test_ubuntu_snapshot.py` passes with `NVKE_BUILD_SOURCE_URI` as
   provisioning sets it and fails, naming the agent, with it unset or empty. A
   published stream installs by name from the catalog, which `apt-cache policy`
@@ -1327,7 +1334,7 @@ Today the tier proves:
   Provisioning fails on a tree with no suite or two, and on a suite without
   `spire-agent`. `compose-image-inputs.py`, run once in `ubuntu:24.04` with
   the real `nvke-os`, writes an archive whose top level is `debs` and the
-  seven provisioning files, and apt verifies its suite and simulates
+  two provisioning files, and apt verifies its suite and simulates
   installing `nvke-agent` and a stream from it.
 - **The harness's own contracts** in `internal/containertest`: containers of
   the host's architecture with loopback as their only network, removed when

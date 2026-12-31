@@ -94,13 +94,6 @@ if [[ -n "${K8S_VERSIONS:-}" ]]; then
 fi
 make -C "${repo_root}/os-image/packages/kubeadm-distro" debs "${kubeadm_distro_args[@]}"
 
-echo "building nvke-cni-calico debs (${repo_root}/os-image/packages/cni-calico)"
-cni_calico_args=(OUT_DIR="${scratch}" ARCH="${ARCH}")
-if [[ -n "${CALICO_VERSIONS:-}" ]]; then
-  cni_calico_args+=(CALICO_VERSIONS="${CALICO_VERSIONS}")
-fi
-make -C "${repo_root}/os-image/packages/cni-calico" debs "${cni_calico_args[@]}"
-
 echo "building nvke-cni-ovn debs (${repo_root}/os-image/packages/cni-ovn)"
 cni_ovn_args=(OUT_DIR="${scratch}" ARCH="${ARCH}")
 if [[ -n "${OVN_STREAMS:-}" ]]; then
@@ -153,12 +146,9 @@ make -C "${repo_root}/os-image/packages/nvke-node-identity" debs OUT_DIR="${scra
 # package Makefiles build their default streams and publish expects every
 # locked one, so each package's lock directory must hold its defaults only.
 publish_args=(--debs "${scratch}" --out "${ARTIFACTS_DIR}/debs" --version "${version}" --arch "${ARCH}"
-  --packages-dir "${repo_root}/os-image/packages")
+  --packages-dir "${repo_root}/os-image/packages" --without-calico)
 if [[ -n "${K8S_VERSIONS:-}" ]]; then
   publish_args+=(--k8s-versions "${K8S_VERSIONS}")
-fi
-if [[ -n "${CALICO_VERSIONS:-}" ]]; then
-  publish_args+=(--calico-versions "${CALICO_VERSIONS}")
 fi
 if [[ -n "${OVN_STREAMS:-}" ]]; then
   publish_args+=(--ovn-streams "${OVN_STREAMS}")

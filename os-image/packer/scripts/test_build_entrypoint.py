@@ -396,7 +396,7 @@ out.mkdir()
                 self.assertEqual(result.returncode, 0, result.stderr)
                 calls = [json.loads(line) for line in (logs / "make.jsonl").read_text().splitlines()]
                 builds = {Path(call["argv"][call["argv"].index("-C") + 1]): call for call in calls}
-                packages = ("kubeadm-distro", "cni-calico", "cni-ovn", "spire-agent", "doca-ovs", "nvke-node-sysconfig",
+                packages = ("kubeadm-distro", "cni-ovn", "spire-agent", "doca-ovs", "nvke-node-sysconfig",
                             "nvke-node-boot", "nvke-node-identity")
                 self.assertEqual(set(builds), {repo / "agent", *(repo / "os-image/packages" / p for p in packages)})
                 agent = builds[repo / "agent"]
@@ -440,7 +440,7 @@ out.mkdir()
             scripts = repo / "os-image/packer/scripts"
             scripts.mkdir(parents=True)
             (scripts / "fetch-artifacts.sh").write_text("")
-            for package in ("kubeadm-distro", "cni-calico", "cni-ovn", "spire-agent", "doca-ovs",
+            for package in ("kubeadm-distro", "cni-ovn", "spire-agent", "doca-ovs",
                             "nvke-node-sysconfig", "nvke-node-boot", "nvke-node-identity"):
                 (repo / "os-image/packages" / package).mkdir(parents=True)
             updater = repo / "agent/bin/linux_arm64/nvke-agent-updater"

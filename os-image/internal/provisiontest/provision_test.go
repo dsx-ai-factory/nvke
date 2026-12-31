@@ -78,9 +78,7 @@ func TestFullProvisioning(t *testing.T) {
 	// Publish refuses a stream deb that no selected lock names, so the
 	// withheld stream gets no fixture.
 	published, withheld := l.streams[:len(l.streams)-1], l.streams[len(l.streams)-1]
-	// The block installs the manifests package of main's newest Calico stream,
-	// and the locks hold one stream (TestNewestCalicoStream has several).
-	installed := append(slices.Clone(mainFixtures), l.manifests[0])
+	installed := slices.Clone(mainFixtures)
 
 	// The steps run in provision.sh's order: the image tests fail if the script
 	// runs them after the build source stops or the apt lists go.
@@ -106,13 +104,18 @@ func TestFullProvisioning(t *testing.T) {
 		t.Run(containertest.BaseName(base), func(t *testing.T) {
 			t.Parallel()
 			c := start(t, rt, base, bin)
-			debs := buildDebs(t, c, slices.Concat(mainFixtures, packages(published), l.calico, l.ovn)...)
+			debs := buildDebs(t, c, slices.Concat(mainFixtures, packages(published), l.ovn)...)
 			publish(t, c, path.Dir(debs["nvke-agent"]), published)
 			c.CopyIn(t, hostSnapshotTest, "/var/tmp/test_ubuntu_snapshot.py")
 
 			r := c.Exec(t, "bash", script(t, c, "provisioning.sh", provisioning...))
 			require.Equal(t, 0, r.Code, "provisioning: %s", logs(r))
 
+			installedPackages := c.MustExec(t, "dpkg-query", "-W", "-f=${Package} ${Status}\n")
+			assert.NotContains(t, installedPackages, "nvke-cni-calico")
+			assert.NotContains(t, installedPackages, "nke-cni-calico")
+			absence := script(t, c, "calico-absence.sh", "set -euo pipefail\nsudo() { \"$@\"; }\n", block(t, hostBootSmoke, "calico-absence-check"))
+			c.MustExec(t, "bash", absence)
 			for _, pkg := range installed {
 				assert.Equal(t, "install ok installed", c.MustExec(t, "dpkg-query", "-W", "-f=${Status}", pkg), pkg)
 				assert.Equal(t, fixtureContent(pkg), c.MustExec(t, "cat", fixtureFile(pkg)), "the file %s installs", pkg)
@@ -311,7 +314,7 @@ func TestOneStream(t *testing.T) {
 			c.MustExec(t, "rm", "-rf", src+"/debs")
 
 			others := slices.DeleteFunc(slices.Clone(mainFixtures), func(pkg string) bool { return pkg == "spire-agent" })
-			debs := buildDebs(t, c, slices.Concat(others, packages(one), l.calico, l.ovn)...)
+			debs := buildDebs(t, c, slices.Concat(others, packages(one), l.ovn)...)
 			publish(t, c, path.Dir(debs["nvke-agent"]), one)
 
 			r := c.Exec(t, "bash", script(t, c, "nvke-build-source.sh", provisionPrelude, catalogBlock, buildBlock))
@@ -367,34 +370,147 @@ func TestUbuntuSources(t *testing.T) {
 	}
 }
 
-// TestNewestCalicoStream publishes main with three Calico streams beside the
-// locked one's, and checks that the build source installs the manifests
-// package of the newest by version: neither the first nor the last by name.
-func TestNewestCalicoStream(t *testing.T) {
+// TestCalicoAbsenceCheck proves the boot check detects installed packages,
+// catalog entries and renamed cached debs, rather than only an empty fixture.
+func TestCalicoAbsenceCheck(t *testing.T) {
+	rt := containertest.Runtime(t)
+	t.Parallel()
+	bin := containertest.Binary(t, nvkeOSPackage)
+	l := lockedPackages(t, runtime.GOARCH)
+	for _, base := range containertest.Bases {
+		t.Run(containertest.BaseName(base), func(t *testing.T) {
+			t.Parallel()
+			c := start(t, rt, base, bin)
+			one := l.streams[:1]
+			debs := buildDebs(t, c, slices.Concat(mainFixtures, packages(one), l.ovn)...)
+			publish(t, c, path.Dir(debs["nvke-agent"]), one)
+			c.MustExec(t, "bash", script(t, c, "provisioning.sh", provisionPrelude,
+				block(t, hostProvision, "nvke-catalog"), block(t, hostProvision, "nvke-build-source"),
+				block(t, hostProvision, "nvke-build-source-cleanup")))
+			c.MustExec(t, catalogUpdate...)
+			check := script(t, c, "calico-absence.sh", "set -euo pipefail\nsudo() { \"$@\"; }\n", block(t, hostBootSmoke, "calico-absence-check"))
+			c.MustExec(t, "bash", check)
+			pkg := "nvke-cni-calico-manifests-3.30.1"
+			deb := buildDebs(t, c, pkg)[pkg]
+			for _, dir := range []string{"/usr/lib/nvke/debs/pool", "/var/tmp/nke-image/debs/pool", "/var/cache/apt/archives"} {
+				c.MustExec(t, "mkdir", "-p", dir)
+				c.MustExec(t, "cp", deb, dir+"/innocent.deb")
+				r := c.Exec(t, "bash", check)
+				assert.NotEqual(t, 0, r.Code, logs(r))
+				assert.Contains(t, r.Stderr, "cached Calico package "+dir+"/innocent.deb")
+				c.MustExec(t, "rm", dir+"/innocent.deb")
+			}
+			for _, payload := range []string{"/usr/share/nvke-cni/calico", "/usr/lib/nvke/cni-calico"} {
+				c.MustExec(t, "mkdir", "-p", payload)
+				c.MustExec(t, "touch", payload+"/leftover.tar")
+				r := c.Exec(t, "bash", check)
+				assert.NotEqual(t, 0, r.Code, logs(r))
+				assert.Contains(t, r.Stderr, "Calico payload remains at "+payload)
+				c.MustExec(t, "rm", "-rf", payload)
+			}
+			c.MustExec(t, "dpkg", "-i", deb)
+			r := c.Exec(t, "bash", check)
+			assert.NotEqual(t, 0, r.Code, logs(r))
+			assert.Contains(t, r.Stderr, "a Calico package is installed")
+			c.MustExec(t, "dpkg", "--purge", pkg)
+			// A legacy signed suite makes Calico available without installing
+			// it or adding it to the image's cached pool. This isolates apt's
+			// catalog check from the installed-package and cached-deb checks.
+			c.CopyIn(t, filepath.Join(hostPackages, "cni-calico", "lock"), path.Join(ctrPackages, "cni-calico", "lock"))
+			buildDebs(t, c, "nvke-cni-calico-images-3.30.1")
+			legacy := ctrDir + "/legacy"
+			c.MustExec(t, ctrNVKEOS, "publish", "--debs", path.Dir(deb), "--out", legacy,
+				"--version", imageVersion, "--arch", runtime.GOARCH, "--packages-dir", ctrPackages,
+				"--k8s-versions", one[0].lock)
+			source := script(t, c, "legacy.list", "deb [signed-by="+legacy+"/nvke-archive-keyring.gpg] file:"+legacy+" "+suite+" main kubernetes\n")
+			c.MustExec(t, "cp", source, "/etc/apt/sources.list.d/nke-local.list")
+			c.MustExec(t, catalogUpdate...)
+
+			r = c.Exec(t, "bash", check)
+			assert.NotEqual(t, 0, r.Code, logs(r))
+			assert.Contains(t, r.Stderr, "the local catalog offers Calico")
+		})
+	}
+}
+
+// TestProvisioningIgnoresLegacyCalicoMain proves removing the manifests install
+// block matters even when an older caller supplies a suite that offers Calico.
+// Normal image publication rejects this input before provisioning.
+func TestProvisioningIgnoresLegacyCalicoMain(t *testing.T) {
 	rt := containertest.Runtime(t)
 	t.Parallel()
 	bin := containertest.Binary(t, nvkeOSPackage)
 	arch := runtime.GOARCH
 	l := lockedPackages(t, arch)
-	require.Equal(t, []string{"nvke-cni-calico-manifests-3.30.1"}, l.manifests, "the locked Calico stream this test sorts around")
-	c := start(t, rt, containertest.Bases[0], bin)
-
-	// The catalog reads a stream from its lock's name alone.
-	streams := []string{"3.30.1", "3.31.0", "3.9.0"}
-	var calico []string
-	for _, s := range streams[1:] {
-		c.MustExec(t, "touch", fmt.Sprintf("%s/cni-calico/lock/%s/v%s.lock", ctrPackages, arch, s))
+	for _, base := range containertest.Bases {
+		t.Run(containertest.BaseName(base), func(t *testing.T) {
+			t.Parallel()
+			c := start(t, rt, base, bin)
+			c.CopyIn(t, filepath.Join(hostPackages, "cni-calico", "lock"), path.Join(ctrPackages, "cni-calico", "lock"))
+			one := l.streams[:1]
+			calico := []string{"nvke-cni-calico-manifests-3.30.1", "nvke-cni-calico-images-3.30.1"}
+			debs := buildDebs(t, c, slices.Concat(mainFixtures, packages(one), l.ovn, calico)...)
+			c.MustExec(t, "mkdir", "-p", src)
+			c.MustExec(t, ctrNVKEOS, "publish", "--debs", path.Dir(debs["nvke-agent"]), "--out", src+"/debs",
+				"--version", imageVersion, "--arch", arch, "--packages-dir", ctrPackages, "--k8s-versions", one[0].lock)
+			c.MustExec(t, "bash", script(t, c, "provisioning.sh", provisionPrelude,
+				block(t, hostProvision, "nvke-catalog"), block(t, hostProvision, "nvke-build-source"),
+				block(t, hostProvision, "nvke-build-source-cleanup")))
+			installed := c.MustExec(t, "dpkg-query", "-W", "-f=${Package} ${Status}\n")
+			assert.NotContains(t, installed, "nvke-cni-calico")
+		})
 	}
-	for _, s := range streams {
-		calico = append(calico, "nvke-cni-calico-manifests-"+s, "nvke-cni-calico-images-"+s)
-	}
-	one := l.streams[:1]
-	debs := buildDebs(t, c, slices.Concat(mainFixtures, packages(one), calico, l.ovn)...)
-	publish(t, c, path.Dir(debs["nvke-agent"]), one)
+}
 
-	r := c.Exec(t, "bash", script(t, c, "provisioning.sh", provisionPrelude, block(t, hostProvision, "nvke-catalog"),
-		block(t, hostProvision, "nvke-build-source"), block(t, hostProvision, "nvke-build-source-cleanup")))
-	require.Equal(t, 0, r.Code, "provisioning: %s", logs(r))
-	installed := c.MustExec(t, "dpkg-query", "-W", "-f=${Package}\n", "nvke-cni-calico-manifests-*")
-	assert.Equal(t, "nvke-cni-calico-manifests-3.31.0\n", installed, "the Calico manifests packages installed")
+// TestCalicoAbsencePermissions exercises the production privilege boundary.
+// Unsudoed filesystem tools really run as nobody, while the sudo test function
+// dispatches the root tool directly, as the privileged container harness does.
+func TestCalicoAbsencePermissions(t *testing.T) {
+	rt := containertest.Runtime(t)
+	t.Parallel()
+	bin := containertest.Binary(t, nvkeOSPackage)
+	l := lockedPackages(t, runtime.GOARCH)
+	for _, base := range containertest.Bases {
+		t.Run(containertest.BaseName(base), func(t *testing.T) {
+			t.Parallel()
+			c := start(t, rt, base, bin)
+			one := l.streams[:1]
+			debs := buildDebs(t, c, slices.Concat(mainFixtures, packages(one), l.ovn)...)
+			publish(t, c, path.Dir(debs["nvke-agent"]), one)
+			c.MustExec(t, "bash", script(t, c, "provisioning.sh", provisionPrelude,
+				block(t, hostProvision, "nvke-catalog"), block(t, hostProvision, "nvke-build-source"),
+				block(t, hostProvision, "nvke-build-source-cleanup")))
+			c.MustExec(t, catalogUpdate...)
+			protected := "/var/cache/apt/archives/partial"
+			c.MustExec(t, "mkdir", "-p", protected)
+			c.MustExec(t, "chmod", "0700", protected)
+			c.MustExec(t, "cp", debs["spire-agent"], protected+"/innocent.deb")
+			c.MustExec(t, "chmod", "0600", protected+"/innocent.deb")
+			// A sibling private directory is not the provisioning payload.
+			c.MustExec(t, "mkdir", "-p", "/var/tmp/systemd-private-fixture")
+			c.MustExec(t, "chmod", "0700", "/var/tmp/systemd-private-fixture")
+			prelude := `set -euo pipefail
+find() { runuser -u nobody -- find "$@"; }
+dpkg-deb() { runuser -u nobody -- dpkg-deb "$@"; }
+sudo() { command "$@"; }
+`
+			production := block(t, hostBootSmoke, "calico-absence-check")
+			check := script(t, c, "calico-permissions.sh", prelude, production)
+			c.MustExec(t, "bash", check)
+			// Detect either lost privilege boundary, rather than merely
+			// proving a root-only test shell can inspect the fixture.
+			for _, tool := range []string{"find", "dpkg-deb"} {
+				broken := strings.ReplaceAll(production, "sudo "+tool, tool)
+				r := c.Exec(t, "bash", script(t, c, "calico-unprivileged-"+tool+".sh", prelude, broken))
+				assert.NotEqual(t, 0, r.Code, logs(r))
+				assert.Contains(t, r.Stderr, "Permission denied")
+			}
+			pkg := "nvke-cni-calico-images-3.30.1"
+			deb := buildDebs(t, c, pkg)[pkg]
+			c.MustExec(t, "cp", deb, protected+"/innocent.deb")
+			r := c.Exec(t, "bash", check)
+			assert.NotEqual(t, 0, r.Code, logs(r))
+			assert.Contains(t, r.Stderr, "cached Calico package "+protected+"/innocent.deb")
+		})
+	}
 }

@@ -173,9 +173,9 @@ class PackerMakefileTest(unittest.TestCase):
             scripts / "fetch-artifacts.sh",
             """#!/bin/sh
 set -eu
-printf 'fetch|%s|%s|%s|%s|%s|%s|%s|%s\\n' \
+printf 'fetch|%s|%s|%s|%s|%s|%s|%s\\n' \
   "${SOURCE_ROOT-}" "${ARTIFACTS_DIR-}" "${ARCH-}" \
-  "${K8S_VERSIONS-}" "${CALICO_VERSIONS-}" "${OVN_STREAMS-}" \
+  "${K8S_VERSIONS-}" "${OVN_STREAMS-}" \
   "${SPIRE_VERSION-}" "${TPM_PLUGIN_VERSION-}" >> "${EVENT_LOG:?}"
 printf 'partial\n' > "${ARTIFACTS_DIR}/partial"
 if [ "${FETCH_FAIL:-0}" = "1" ]; then
@@ -358,7 +358,6 @@ printf '%s\n' 'ssh-ed25519 generated-key generated' > "${key}.pub"
         if material_inputs is None:
             material_inputs = (
                 ("K8S_VERSIONS", "1.33.5 1.34.1"),
-                ("CALICO_VERSIONS", "3.30.3 3.31.0"),
                 ("OVN_STREAMS", "stable next"),
                 ("SPIRE_VERSION", "1.13.1"),
                 ("TPM_PLUGIN_VERSION", "0.13.1"),
@@ -1050,7 +1049,6 @@ exec "${REAL_MV:?}" "$@"
             expansion_marker = root / "make-expanded"
             material_inputs = (
                 ("K8S_VERSIONS", f"$(shell touch {expansion_marker})"),
-                ("CALICO_VERSIONS", "3.30.3 3.31.0"),
                 ("OVN_STREAMS", "stable next"),
                 ("SPIRE_VERSION", "1.13.1"),
                 ("TPM_PLUGIN_VERSION", "0.13.1"),

@@ -118,6 +118,7 @@ set -euo pipefail
 echo "building packages"
 {
   echo "ARCH=$ARCH VERSION=$VERSION SERIES=${NKE_TARGET_UBUNTU_SERIES:-unset} NGC_API_KEY=${NGC_API_KEY:-unset}"
+  echo "CALICO=${CALICO_VERSIONS-unset} K8S=${K8S_VERSIONS-unset} OVN=${OVN_STREAMS-unset}"
   echo "IMDS=${IMDS_AGENT_FILE:-unset} ${IMDS_AGENT_SHA256:-unset} ${IMDS_AGENT_ARCH:-unset}"
   if [[ -n "${IMDS_AGENT_FILE:-}" ]]; then echo "IMDS content: $(<"$IMDS_AGENT_FILE")"; fi
   echo "REPO_ROOT=$REPO_ROOT ARTIFACTS_DIR=$ARTIFACTS_DIR"
@@ -268,6 +269,12 @@ fcntl.flock(int(sys.argv[-1]), fcntl.LOCK_EX | fcntl.LOCK_NB)
         deadline = time.time() + timeout
         while time.time() < deadline and not any(e[0] == name for e in self.event_list()):
             time.sleep(0.1)
+
+    def test_forwards_ovn_and_kubernetes_overrides_but_not_calico(self):
+        result = self.run_driver(K8S_VERSIONS="1.37.4", OVN_STREAMS="2.4.2", CALICO_VERSIONS="3.30.1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        guest = (self.output / "build-env.txt").read_text()
+        self.assertIn("CALICO=unset K8S=1.37.4 OVN=2.4.2", guest)
 
     def test_build_returns_artifacts_and_keeps_unrelated_output(self):
         (self.output / "debs").mkdir(parents=True)

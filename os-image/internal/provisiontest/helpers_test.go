@@ -65,7 +65,7 @@ var catalogUpdate = []string{
 var signatureFailures = []string{"is not signed", "BADSIG", "NO_PUBKEY", "OpenPGP signature verification failed"}
 
 // lockKinds are the package directories whose locks select the catalog.
-var lockKinds = []string{"kubeadm-distro", "cni-calico", "cni-ovn"}
+var lockKinds = []string{"kubeadm-distro", "cni-ovn"}
 
 // mainFixtures are the packages, outside the catalog, that provision.sh
 // installs from main by name.
@@ -78,9 +78,8 @@ type stream struct{ lock, pkg string }
 // for, by catalog's mapping, each list sorted.
 type locked struct {
 	streams []stream
-	// calico and ovn are the CNI packages, and manifests the Calico manifests
-	// packages among calico.
-	calico, ovn, manifests []string
+	// ovn holds the OVN-Kubernetes catalog packages.
+	ovn []string
 }
 
 // lockedPackages reads the lock names for arch under hostPackages.
@@ -103,16 +102,10 @@ func lockedPackages(t *testing.T, arch string) locked {
 	for _, lock := range locks("kubeadm-distro") {
 		l.streams = append(l.streams, stream{lock: lock, pkg: "nvke-kubeadm-distro-" + strings.TrimPrefix(lock, "v")})
 	}
-	for _, lock := range locks("cni-calico") {
-		x := strings.TrimPrefix(lock, "v")
-		l.manifests = append(l.manifests, "nvke-cni-calico-manifests-"+x)
-		l.calico = append(l.calico, "nvke-cni-calico-manifests-"+x, "nvke-cni-calico-images-"+x)
-	}
 	for _, lock := range locks("cni-ovn") {
 		s := strings.TrimPrefix(lock, "v")
 		l.ovn = append(l.ovn, "nvke-cni-ovn-charts-"+s, "nvke-cni-ovn-images-"+s)
 	}
-	slices.Sort(l.calico)
 	slices.Sort(l.ovn)
 	return l
 }
@@ -191,7 +184,7 @@ func publish(t *testing.T, c *containertest.Container, debs string, streams []st
 	}
 	c.MustExec(t, "mkdir", "-p", src)
 	c.MustExec(t, ctrNVKEOS, "publish", "--debs", debs, "--out", src+"/debs", "--version", imageVersion,
-		"--arch", runtime.GOARCH, "--packages-dir", ctrPackages, "--k8s-versions", strings.Join(locks, ","))
+		"--arch", runtime.GOARCH, "--packages-dir", ctrPackages, "--without-calico", "--k8s-versions", strings.Join(locks, ","))
 }
 
 // block returns the lines strictly between the `# BEGIN <name>` and
