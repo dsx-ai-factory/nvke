@@ -30,6 +30,24 @@ The reasons are in the files themselves and in
 and never baked, why the generated file lives in `/run`, and what the shorter
 TIME_WAIT costs.
 
+### Inotify Limits
+
+The package owns `/usr/lib/sysctl.d/50-nvke-inotify.conf`. It sets 8192 user
+instances, 1048576 user watches, and 65536 queued events. The normal
+`systemd-sysctl` boot pass applies the values. On a running systemd host,
+installation and upgrades also apply them without a reboot. The package runs
+`systemd-sysctl --prefix=fs/inotify` with normal file ordering, leaving
+conntrack settings untouched. Image installs without running systemd apply
+the settings at the next boot.
+If the live apply reports an error, such as a write failure under `/proc/sys`,
+the package logs a warning and completes configuration. The boot-time sysctl
+pass retries the persisted configuration.
+
+A same-named file under `/etc/sysctl.d` replaces the vendor file. Later-sorting
+files override individual values. Keep higher site limits in an operator-owned
+file such as `/etc/sysctl.d/99-local.conf`. The image boot checks accept
+effective values above the defaults.
+
 ### etcd data directory
 
 | Path | What it does |
@@ -97,13 +115,18 @@ sudo test/install.sh /absolute/path/to/nvke-node-sysconfig_<version>_all.deb
 
 `make test` checks the package's metadata, every file's path, mode and bytes, that
 the mask links are exactly the list above, and that the only thing under `/etc` is
-those links.
+those links. A local fixture also runs `postinst` with stubbed system commands
+to check the inotify apply path, image-install guard, and failure handling.
 
 `test/install.sh` needs root on a disposable systemd host. It starts from a stock
 image (apt timers active, no etcd user), installs, reinstalls, repairs a drifted
 etcd directory, removes, and purges. After each step it checks that dpkg owns
 every file, the units are masked and stopped, the etcd directory is `etcd:etcd`
-`0700`, and the etcd data was never touched.
+`0700`, and the etcd data was never touched. It also checks that package
+configuration replaces legacy inotify limits immediately, respects same-named
+and later-sorting operator overrides, and leaves conntrack values unchanged.
+It also reinstalls with `/proc/sys` mounted read-only in a private mount
+namespace and checks that the package remains configured.
 
 `DEB_VERSION` in the Makefile is the package version. Bump it when the content
 changes.
