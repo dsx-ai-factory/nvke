@@ -86,9 +86,16 @@ assert_installed_state
 # 2b. The packaged unit starts. The package does not load nf_conntrack at install
 #     (modules-load.d applies it at boot), and configure-conntrack.sh needs it, so
 #     load it here for hosts where it is not loaded yet.
-modprobe nf_conntrack 2>/dev/null || true
-systemctl start conntrack-tune.service
-systemctl is-active --quiet conntrack-tune.service || fail "conntrack-tune.service did not start"
+#     A container shares the host kernel and cannot load modules or set net.netfilter
+#     sysctls, so a container runner sets NVKE_TEST_SKIP_KERNEL=1 and this step is
+#     left to the native host and the boot smoke test.
+if [ "${NVKE_TEST_SKIP_KERNEL:-}" = 1 ]; then
+  echo "note: NVKE_TEST_SKIP_KERNEL=1, so conntrack-tune.service is not started"
+else
+  modprobe nf_conntrack 2>/dev/null || true
+  systemctl start conntrack-tune.service
+  systemctl is-active --quiet conntrack-tune.service || fail "conntrack-tune.service did not start"
+fi
 
 # 3. Reinstalling the same version changes nothing.
 install_deb

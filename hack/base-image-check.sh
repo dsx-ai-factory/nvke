@@ -65,6 +65,7 @@ EXEMPT=(
 	controller/hack/dsx-identity-exchange-mock/Dockerfile # e2e mock identity service
 	controller/profiles/example/Dockerfile             # documentation example, never built by CI
 	controller/test/fixtures/Dockerfile                # unit/e2e test fixture
+	os-image/packages/test-harness/Dockerfile          # local test substrate, tag chosen per run, discarded after it
 )
 
 is_exempt() {

@@ -105,5 +105,11 @@ etcd directory, removes, and purges. After each step it checks that dpkg owns
 every file, the units are masked and stopped, the etcd directory is `etcd:etcd`
 `0700`, and the etcd data was never touched.
 
+`make test-container` (`UBUNTU=24.04` or `26.04`) runs the same script in a
+throwaway systemd container and needs Docker, not a root host. It sets
+`NVKE_TEST_SKIP_KERNEL=1`, so the step that loads `nf_conntrack` and starts
+`conntrack-tune.service` is skipped: a container shares the host kernel. That step
+stays covered by a native run and the boot smoke test.
+
 `DEB_VERSION` in the Makefile is the package version. Bump it when the content
 changes.
