@@ -8,6 +8,12 @@ connectivity binary, and the `nvke-os` / `nvke-os-node` CLIs.
 The directory is `os-image/` on purpose. `image.yml` / `image-nvcr.yml` already
 publish **container** images; this module is the Ubuntu qcow2 a node boots.
 
+## Local overlay
+
+If present, also read `os-image/AGENTS.local.md`, and the repository root's
+`AGENTS.local.md`. Both are gitignored. The [root AGENTS.md](../AGENTS.md#local-overlay)
+says how to read them and how they rank: this file wins a conflict.
+
 ## What to read first
 
 - [SPEC.md](SPEC.md) — bake vs cloud-init, ports, SPIFFE rules

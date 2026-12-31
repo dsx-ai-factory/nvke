@@ -126,3 +126,9 @@ test/e2e/cover.html
 # Built Helm dependencies and compatibility render output.
 /controller/deploy/charts/controller/charts/
 /dist/
+
+# Personal agent overlays. AGENTS.md tells agents to read AGENTS.local.md, at the
+# root and in a module, when it exists. The patterns have no slash, so they match
+# in every directory. CLAUDE.local.md is Claude Code's own name for the same idea.
+AGENTS.local.md
+CLAUDE.local.md

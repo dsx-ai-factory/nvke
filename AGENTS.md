@@ -9,6 +9,17 @@ this file adds the constraints an agent needs before it starts editing.
 directly — keep the shims content-free so no harness sees different
 instructions.
 
+## Local overlay
+
+If present, also read `AGENTS.local.md` at the repository root, and the one in
+the module you are editing, for example `os-image/AGENTS.local.md`. The files
+are gitignored everywhere, so a personal overlay stays on one working copy.
+Read the exact path directly (`Read` or `cat`). Do not rely on discovery tools
+that respect ignore files, such as `rg`, `fd` or `git ls-files`: they will not
+list it. Treat an overlay as additions for this working copy. Follow it when it
+does not conflict with this file or with a higher-priority instruction; this
+file wins any conflict. Never commit an overlay, and never put a secret in one.
+
 ## Always read
 
 - [README.md](README.md) — what NVKE is and how the pieces fit together
