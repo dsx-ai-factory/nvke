@@ -1056,6 +1056,39 @@ func TestPatchAPIServerManifest_FilesNotStagedWhenComputeFails(t *testing.T) {
 	assert.Empty(t, listPatchBackups(t, srv))
 }
 
+func TestPatchAPIServerManifest_InvalidFileRejectedBeforeBackup(t *testing.T) {
+	tests := []struct {
+		name string
+		file *pb.File
+		want string
+	}{
+		{"owner without a colon", &pb.File{Mode: 0o600, Owner: "invalid-owner-without-colon"}, "invalid owner"},
+		{"zero mode", &pb.File{Mode: 0, Owner: "root:root"}, "invalid mode"},
+		{"non-permission mode bits", &pb.File{Mode: 0o4755, Owner: "root:root"}, "invalid mode"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newPatchTestServer(t, okReadyzHandler(http.StatusOK))
+			seedPatchManifest(t, srv, baselinePatchManifest)
+			tc.file.Path = "/etc/kubernetes/oidc/invalid.yaml"
+			tc.file.Content = []byte("data")
+
+			resp, err := srv.PatchAPIServerManifest(context.Background(), &pb.PatchAPIServerManifestRequest{
+				FlagOps: []*pb.FlagOp{{Op: &pb.FlagOp_Set{Set: &pb.SetFlag{Name: "custom-flag", Value: "v1"}}}},
+				Files:   []*pb.File{tc.file},
+			})
+			require.Error(t, err)
+			assert.Nil(t, resp)
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+			assert.Contains(t, err.Error(), tc.want)
+			assert.Empty(t, listPatchBackups(t, srv), "a rejected request must not snapshot the manifest")
+			manifest, readErr := os.ReadFile(filepath.Join(srv.RootPath, kubeAPIServerManifestPath))
+			require.NoError(t, readErr)
+			assert.Equal(t, baselinePatchManifest, string(manifest))
+		})
+	}
+}
+
 func TestPatchAPIServerManifest_PrunesOldBackups(t *testing.T) {
 	// Each call makes a distinct manifest change, so each writes a new snapshot.
 	// After more calls than the retention bound, the backup directory holds only
