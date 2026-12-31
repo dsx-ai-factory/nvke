@@ -1,0 +1,3 @@
+--cluster-dns=10.96.0.10,169.254.20.10
+--default-dns-domain=site.local
+--default-cri-socket=unix:///run/crio/crio.sock

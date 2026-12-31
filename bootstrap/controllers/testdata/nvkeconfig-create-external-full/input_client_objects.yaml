@@ -1,0 +1,149 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v1
+kind: Secret
+metadata:
+  name: cluster-1-ca
+  namespace: default
+type: cluster.x-k8s.io/secret
+stringData:
+  tls.crt: |
+    example-cluster-ca-cert
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: worker-ext-kubeconfig
+  namespace: default
+type: Opaque
+stringData:
+  kubeconfig: |
+    apiVersion: v1
+    kind: Config
+    clusters: []
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: worker-user-passwd
+  namespace: default
+type: Opaque
+stringData:
+  hash: "example-hashed-password"
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  name: cluster-1
+  namespace: default
+spec:
+  controlPlaneEndpoint:
+    host: 10.0.0.10
+    port: 6443
+  clusterNetwork:
+    serviceDomain: custom.local
+    services:
+      cidrBlocks:
+        - 10.96.0.0/12
+---
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Machine
+metadata:
+  name: machine-1
+  namespace: default
+  labels:
+    cluster.x-k8s.io/cluster-name: cluster-1
+spec:
+  clusterName: cluster-1
+  version: v1.36.0
+  bootstrap:
+    configRef:
+      apiGroup: bootstrap.cluster.x-k8s.io
+      kind: NVKEConfig
+      name: nvkeconfig-1
+  infrastructureRef:
+    apiGroup: infrastructure.cluster.x-k8s.io
+    kind: DockerMachine
+    name: worker-1
+---
+apiVersion: bootstrap.cluster.x-k8s.io/v1alpha1
+kind: NVKEConfig
+metadata:
+  name: nvkeconfig-1
+  namespace: default
+  ownerReferences:
+    - apiVersion: cluster.x-k8s.io/v1beta2
+      kind: Machine
+      name: machine-1
+      uid: 00000000-0000-0000-0000-000000000000
+spec:
+  bootstrapIdentity:
+    type: External
+    external:
+      bootstrapKubeconfigPath: /etc/nvke/bootstrap/external.kubeconfig
+  files:
+    - path: /etc/nvke/bootstrap/external.kubeconfig
+      owner: root:root
+      permissions: "0600"
+      contentFrom:
+        secret:
+          name: worker-ext-kubeconfig
+          key: kubeconfig
+    - path: /etc/example/cluster-name
+      owner: root:root
+      permissions: "0644"
+      content: "{{ nvke.cluster_name }}"
+    - path: /etc/example/cluster-name
+      append: true
+      defer: true
+      content: "\n{{ nvke.machine_name }}\n"
+  users:
+    - name: ops
+      groups: sudo
+      shell: /bin/bash
+      sudo: "ALL=(ALL) NOPASSWD:ALL"
+      passwdFrom:
+        secret:
+          name: worker-user-passwd
+          key: hash
+      sshAuthorizedKeys:
+        - "ssh-ed25519 AAAAEXAMPLE ops@example"
+  diskSetup:
+    partitions:
+      - device: /dev/nvme0n1
+        tableType: gpt
+        overwrite: true
+        diskLayout:
+          - percentage: 80
+            partitionType: Linux
+          - percentage: 20
+            partitionType: LinuxSwap
+    filesystems:
+      - device: /dev/nvme0n1
+        filesystem: ext4
+        label: data
+        partition: "1"
+        overwrite: true
+  mounts:
+    - ["LABEL=data", "/var/lib/containerd", "ext4", "defaults,noatime", "0", "2"]
+  ntp:
+    enabled: true
+    servers:
+      - ntp1.example.invalid
+      - ntp2.example.invalid
+  bootCommands:
+    - "cloud-init-per once boot-marker echo booted"
+  preBootstrapCommands:
+    - 'logger "Bootstrapping {{ nvke.machine_name }} for {{ nvke.cluster_name }}"'
+  postBootstrapCommands:
+    - "logger 'Joined {{ nvke.cluster_name }}'"
+  nodeRegistration:
+    name: "{{ nvke.machine_name }}"
+    criSocket: unix:///run/containerd/containerd.sock
+    disableAfterJoin: false
+    kubeletExtraArgs:
+      - name: node-labels
+        value: "role=gpu,pool=alpha"
+      - name: v
+        value: "4"
