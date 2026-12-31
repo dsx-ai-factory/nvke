@@ -1833,6 +1833,30 @@ func TestRunBootstrapSiteNicoSuccessKeepsTheSeed(t *testing.T) {
 	}
 }
 
+// TestRunBootstrapSiteNicoFailureAfterTheHandoverKeepsTheSeed: the bootstrap
+// cluster still manages the nico site when a later step fails on the site.
+func TestRunBootstrapSiteNicoFailureAfterTheHandoverKeepsTheSeed(t *testing.T) {
+	setBootstrapEnv(t)
+	startFakeCWEAPIWithNodes(t, true, 3, 3)
+
+	failure := errors.New("nodes is forbidden")
+	runner := &recordingRunner{next: fakeBootstrapRunner{}}
+	err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
+		siteSpec:            nicoSiteSpecFile(t),
+		bootstrapRunner:     runner,
+		cweRunner:           fakeCWERunner{},
+		bootstrapKubeClient: newBootstrapSecrets(t).client,
+		kubeconfigOut:       filepath.Join(t.TempDir(), "nvke-site.kubeconfig"),
+		encryptionKeyOut:    filepath.Join(t.TempDir(), "key.json"),
+		lookPath:            runtimeOnPath,
+		dialContext:         refuseDial,
+		untaintControlPlane: func(context.Context, string, *slog.Logger) ([]string, error) { return nil, failure },
+		dumpSpireEntries:    func(context.Context, string, string) (int, error) { return 1, nil },
+	})
+	require.ErrorIs(t, err, failure)
+	require.False(t, runner.sawArgs("delete", "cluster"), "the only manager of the nico site was deleted")
+}
+
 // TestRunBootstrapSiteNicoRefusesWhenTheVIPAlreadyAnswers: the one address a
 // nico site's control plane is known by before it exists. When it answers, a
 // site for this spec is running, and a second bootstrap would allocate another
