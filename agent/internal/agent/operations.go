@@ -19,6 +19,9 @@ import (
 type nodeAgentOperationSpec struct {
 	ID   string
 	Type string
+	// ReplaceInterrupted allows a restart-safe operation to supersede
+	// inactive, non-terminal records of its own type on a successful start.
+	ReplaceInterrupted bool
 }
 
 type nodeAgentOperationProgress interface {
@@ -60,9 +63,9 @@ func (p nodeAgentOperationProgressImpl) SetResult(result string) {
 //     current persisted operation.
 //   - Starting an already terminal operation ID/type returns the terminal state;
 //     it does not run the operation again.
-//   - Starting a different non-terminal operation of the same type is rejected.
+//   - An active worker blocks a different operation of the same type.
 //   - A persisted non-terminal operation with no active in-process worker is
-//     rejected. This usually means agent restarted during the operation.
+//     rejected unless the caller explicitly opts in to replacing it.
 //
 // Consumer pitfall: decide the restart contract before wiring a workflow. If the
 // operation is safe to resume after agent restart, the operation function
@@ -100,7 +103,7 @@ func (n *NodeAgentServer) startNodeAgentOperation(
 	}
 	if shouldStart {
 		var published bool
-		op, published, err = n.publishNodeAgentOperationStart(spec, op)
+		op, published, err = n.publishNodeAgentOperationStart(spec)
 		if err != nil {
 			return NodeAgentOperation{}, err
 		}
@@ -118,6 +121,42 @@ func (n *NodeAgentServer) beginNodeAgentOperation(spec nodeAgentOperationSpec) (
 
 	n.ensureNodeAgentOperationStateLocked()
 
+	op, interrupted, start, err := n.planNodeAgentOperationStartLocked(spec)
+	if err != nil || !start {
+		return op, nil, false, err
+	}
+	statusCopy := n.nodeStatusSnapshotLocked()
+	for _, id := range interrupted {
+		delete(statusCopy.NodeAgentOperations, id)
+	}
+	statusCopy.NodeAgentOperations[spec.ID] = op
+	return op, &statusCopy, true, nil
+}
+
+func (n *NodeAgentServer) publishNodeAgentOperationStart(spec nodeAgentOperationSpec) (NodeAgentOperation, bool, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	n.ensureNodeAgentOperationStateLocked()
+	op, interrupted, start, err := n.planNodeAgentOperationStartLocked(spec)
+	if err != nil || !start {
+		return op, false, err
+	}
+	if len(interrupted) > 0 {
+		slog.Warn("replacing interrupted node agent operations", "type", spec.Type, "operationIDs", interrupted, "replacement", spec.ID)
+	}
+	for _, id := range interrupted {
+		delete(n.NodeStatus.NodeAgentOperations, id)
+	}
+	n.NodeStatus.NodeAgentOperations[spec.ID] = op
+	n.activeOperations[spec.ID] = struct{}{}
+	return op, true, nil
+}
+
+// planNodeAgentOperationStartLocked checks the start without changing live
+// state. Persist the replacement and removal of interrupted attempts in one
+// snapshot so a failed write cannot lose the previous operation.
+func (n *NodeAgentServer) planNodeAgentOperationStartLocked(spec nodeAgentOperationSpec) (NodeAgentOperation, []string, bool, error) {
 	if existing, ok := n.NodeStatus.NodeAgentOperations[spec.ID]; ok {
 		if existing.Type != spec.Type {
 			return NodeAgentOperation{}, nil, false, status.Errorf(codes.FailedPrecondition,
@@ -126,56 +165,32 @@ func (n *NodeAgentServer) beginNodeAgentOperation(spec nodeAgentOperationSpec) (
 		if _, active := n.activeOperations[spec.ID]; active || nodeAgentOperationTerminal(existing.Phase) {
 			return existing, nil, false, nil
 		}
-		return NodeAgentOperation{}, nil, false, inactiveNodeAgentOperationError(existing)
+		if !spec.ReplaceInterrupted {
+			return NodeAgentOperation{}, nil, false, inactiveNodeAgentOperationError(existing)
+		}
 	}
 
-	if running, ok := n.runningNodeAgentOperationOfTypeLocked(spec.Type); ok {
-		return NodeAgentOperation{}, nil, false, status.Errorf(codes.FailedPrecondition,
-			"operation %s of type %s is already %s", running.ID, running.Type, running.Phase)
+	var interrupted []string
+	for id, op := range n.NodeStatus.NodeAgentOperations {
+		if op.Type != spec.Type || nodeAgentOperationTerminal(op.Phase) {
+			continue
+		}
+		_, active := n.activeOperations[id]
+		if active || (!spec.ReplaceInterrupted && op.Phase == NodeAgentOperationPhaseRunning) {
+			return NodeAgentOperation{}, nil, false, status.Errorf(codes.FailedPrecondition,
+				"operation %s of type %s is already %s", op.ID, op.Type, op.Phase)
+		}
+		if spec.ReplaceInterrupted {
+			interrupted = append(interrupted, id)
+		}
 	}
-
 	op := NodeAgentOperation{
 		ID:    spec.ID,
 		Type:  spec.Type,
 		Phase: NodeAgentOperationPhaseRunning,
 		Step:  "queued",
 	}
-	statusCopy := n.nodeStatusSnapshotLocked()
-	if statusCopy.NodeAgentOperations == nil {
-		statusCopy.NodeAgentOperations = map[string]NodeAgentOperation{}
-	}
-	statusCopy.NodeAgentOperations[spec.ID] = op
-	return op, &statusCopy, true, nil
-}
-
-func (n *NodeAgentServer) publishNodeAgentOperationStart(
-	spec nodeAgentOperationSpec,
-	op NodeAgentOperation,
-) (NodeAgentOperation, bool, error) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-
-	n.ensureNodeAgentOperationStateLocked()
-
-	if existing, ok := n.NodeStatus.NodeAgentOperations[spec.ID]; ok {
-		if existing.Type != spec.Type {
-			return NodeAgentOperation{}, false, status.Errorf(codes.FailedPrecondition,
-				"operation %s already exists with type %s", spec.ID, existing.Type)
-		}
-		if _, active := n.activeOperations[spec.ID]; active || nodeAgentOperationTerminal(existing.Phase) {
-			return existing, false, nil
-		}
-		return NodeAgentOperation{}, false, inactiveNodeAgentOperationError(existing)
-	}
-
-	if running, ok := n.runningNodeAgentOperationOfTypeLocked(spec.Type); ok {
-		return NodeAgentOperation{}, false, status.Errorf(codes.FailedPrecondition,
-			"operation %s of type %s is already %s", running.ID, running.Type, running.Phase)
-	}
-
-	n.NodeStatus.NodeAgentOperations[spec.ID] = op
-	n.activeOperations[spec.ID] = struct{}{}
-	return op, true, nil
+	return op, interrupted, true, nil
 }
 
 func (n *NodeAgentServer) getNodeAgentOperation(spec nodeAgentOperationSpec) (NodeAgentOperation, error) {
@@ -286,18 +301,6 @@ func (n *NodeAgentServer) finishNodeAgentOperation(operationID string, operation
 			"phase", op.Phase,
 			"err", err)
 	}
-}
-
-func (n *NodeAgentServer) runningNodeAgentOperationOfTypeLocked(operationType string) (NodeAgentOperation, bool) {
-	for id, op := range n.NodeStatus.NodeAgentOperations {
-		if op.Type != operationType || nodeAgentOperationTerminal(op.Phase) {
-			continue
-		}
-		if _, active := n.activeOperations[id]; active || op.Phase == NodeAgentOperationPhaseRunning {
-			return op, true
-		}
-	}
-	return NodeAgentOperation{}, false
 }
 
 func (n *NodeAgentServer) ensureNodeAgentOperationStateLocked() {

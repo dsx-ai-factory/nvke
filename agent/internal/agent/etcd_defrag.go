@@ -69,13 +69,12 @@ func (s *NodeAgentServer) StartEtcdDefrag(
 		return nil, status.Error(codes.FailedPrecondition, "status persister is not configured")
 	}
 
-	if err := s.resetInterruptedEtcdDefrag(); err != nil {
-		return nil, err
-	}
-
 	op, err := s.startNodeAgentOperation(nodeAgentOperationSpec{
 		ID:   strings.TrimSpace(req.GetOperationId()),
 		Type: operationTypeEtcdDefrag,
+		// Startup recovery has already restored parked manifests. A new start
+		// can replace an interrupted attempt, even under a different ID.
+		ReplaceInterrupted: true,
 	}, func(runCtx context.Context, progress nodeAgentOperationProgress) error {
 		return s.runEtcdDefrag(runCtx, progress)
 	})
@@ -83,54 +82,6 @@ func (s *NodeAgentServer) StartEtcdDefrag(
 		return nil, err
 	}
 	return &pb.StartEtcdDefragResponse{Operation: nodeAgentOperationToProto(op)}, nil
-}
-
-// resetInterruptedEtcdDefrag drops defragmentation records left non-terminal by
-// an agent restart, so a fresh Start is not permanently rejected.
-//
-// Without it an interrupted attempt blocks every retry: the same operation ID
-// is rejected as inactive, and a fresh one as already running, because
-// runningNodeAgentOperationOfTypeLocked matches on the phase rather than on an
-// active worker. The node would then be stuck until someone cleared the state
-// file by hand.
-//
-// This runs after ReconcileInterruptedStaticPodParks has already put back
-// whatever the interrupted attempt parked, and clearing the record here is what
-// stops that recovery being re-triggered on a later startup.
-//
-// Every non-terminal record of this type is cleared, not just the requested ID,
-// since a stale record under any ID is what blocks a fresh one. Terminal records
-// stay, so a repeated Start after a completed attempt remains idempotent.
-func (s *NodeAgentServer) resetInterruptedEtcdDefrag() error {
-	s.mu.Lock()
-	s.ensureNodeAgentOperationStateLocked()
-	var stale []string
-	for id, op := range s.NodeStatus.NodeAgentOperations {
-		if op.Type != operationTypeEtcdDefrag || nodeAgentOperationTerminal(op.Phase) {
-			continue
-		}
-		if _, active := s.activeOperations[id]; active {
-			continue
-		}
-		stale = append(stale, id)
-	}
-	for _, id := range stale {
-		delete(s.NodeStatus.NodeAgentOperations, id)
-	}
-	statusCopy := s.nodeStatusSnapshotLocked()
-	s.mu.Unlock()
-
-	if len(stale) == 0 {
-		return nil
-	}
-	slog.Warn("dropping etcd defragmentation records left non-terminal by an agent restart", "operationIDs", stale)
-	if s.Persister == nil {
-		return nil
-	}
-	if err := s.Persister.Persist(&statusCopy); err != nil {
-		return status.Errorf(codes.Internal, "persist recovered etcd defrag operation: %v", err)
-	}
-	return nil
 }
 
 // GetEtcdDefragStatus returns the persisted state of an asynchronous etcd

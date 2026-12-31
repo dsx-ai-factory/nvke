@@ -21,6 +21,8 @@ import (
 	"github.com/stretchr/testify/require"
 	etcdserverpb "go.etcd.io/etcd/api/v3/etcdserverpb"
 	clientv3 "go.etcd.io/etcd/client/v3"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	pb "github.com/dsx-ai-factory/nvke/agent/pkg/agent/proto"
 	nvkeutils "github.com/dsx-ai-factory/nvke/agent/pkg/utils"
@@ -1228,6 +1230,44 @@ func TestWaitForLocalEtcdHealthyStopsAtItsOwnDeadline(t *testing.T) {
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
+func TestStartEtcdDefragPreservesInterruptedRecordWithoutAReplacement(t *testing.T) {
+	tests := []struct {
+		name      string
+		id        string
+		failWrite bool
+		wantCode  codes.Code
+	}{
+		{"replay a completed attempt", "done", false, codes.OK},
+		{"reject a blank ID", " ", false, codes.InvalidArgument},
+		{"reuse another operation type's ID", "other", false, codes.FailedPrecondition},
+		{"fail to persist the same ID", "interrupted", true, codes.Internal},
+		{"fail to persist a fresh ID", "fresh", true, codes.Internal},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := &MockPersister{Errored: tt.failWrite}
+			s := &NodeAgentServer{
+				Persister: p,
+				NodeStatus: &NodeStatus{
+					Role: ControlPlaneRole,
+					NodeAgentOperations: map[string]NodeAgentOperation{
+						"interrupted": {ID: "interrupted", Type: operationTypeEtcdDefrag, Phase: NodeAgentOperationPhaseRunning, Step: stepEtcdDefragWaitingRestart},
+						"done":        {ID: "done", Type: operationTypeEtcdDefrag, Phase: NodeAgentOperationPhaseSucceeded},
+						"other":       {ID: "other", Type: "other", Phase: NodeAgentOperationPhaseSucceeded},
+					},
+				},
+			}
+			before := cloneNodeAgentOperations(s.NodeStatus.NodeAgentOperations)
+
+			_, err := s.StartEtcdDefrag(t.Context(), &pb.StartEtcdDefragRequest{OperationId: tt.id})
+			require.Equal(t, tt.wantCode, status.Code(err))
+			assert.Equal(t, before, s.NodeStatus.NodeAgentOperations)
+			assert.Empty(t, s.activeOperations)
+			assert.Equal(t, tt.failWrite, p.WasCalled())
+		})
+	}
+}
+
 // The regression this exists for: an agent restart mid-defragmentation leaves a
 // RUNNING record and no worker, and startNodeAgentOperation then rejects every
 // retry - the same ID as inactive, a fresh one as already running, because the
@@ -1252,7 +1292,8 @@ func TestStartEtcdDefragClearsARecordLeftRunningByAnAgentRestart(t *testing.T) {
 				statusFn: etcdSizingStatus(500*mib, 100*mib, 120*mib, 3),
 			}
 			s, _ := etcdRestartTestServer(t, client)
-			s.Persister = &MockPersister{}
+			p := &recordingPersister{}
+			s.Persister = p
 			// What the agent reads back after dying mid-defragmentation.
 			s.NodeStatus.NodeAgentOperations = map[string]NodeAgentOperation{
 				"defrag-1": {
@@ -1266,6 +1307,13 @@ func TestStartEtcdDefragClearsARecordLeftRunningByAnAgentRestart(t *testing.T) {
 			resp, err := s.StartEtcdDefrag(context.Background(), &pb.StartEtcdDefragRequest{OperationId: tt.retryID})
 			require.NoError(t, err, "a record left RUNNING by an agent restart must not block the retry that recovers from it")
 			require.Equal(t, tt.retryID, resp.GetOperation().GetOperationId())
+			// The first durable update must contain the replacement even if
+			// the agent restarts before the worker reports its first step.
+			snapshots := p.Snapshots()
+			require.NotEmpty(t, snapshots)
+			first := snapshots[0].NodeAgentOperations
+			assert.Len(t, first, 1)
+			assert.Equal(t, "queued", first[tt.retryID].Step)
 
 			require.Eventually(t, func() bool {
 				op, getErr := s.getNodeAgentOperation(nodeAgentOperationSpec{ID: tt.retryID, Type: operationTypeEtcdDefrag})
