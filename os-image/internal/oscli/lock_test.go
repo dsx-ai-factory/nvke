@@ -25,6 +25,7 @@ func TestLockCommandRefusesBeforeResolving(t *testing.T) {
 	broken := filepath.Join(t.TempDir(), "26.04.lock.yaml")
 	require.NoError(t, os.WriteFile(broken, []byte("apiVersion: nvke.dev/v2\nkind: Lock\n"), 0o600))
 	sealed := filepath.Join(t.TempDir(), "26.04.lock.yaml")
+	other := filepath.Join("..", "..", "release", "24.04.lock.yaml")
 	example, err := os.ReadFile(filepath.Join("..", "..", "docs", "examples", "26.04.lock.yaml"))
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(sealed, sealedCopy(t, example), 0o600))
@@ -47,6 +48,12 @@ func TestLockCommandRefusesBeforeResolving(t *testing.T) {
 		{"first lock with no snapshot", []string{image, "--spec", spec, "--out", missing}, 2, "--snapshot is required"},
 		{"check with a snapshot", []string{image, "--spec", spec, "--out", missing, "--check", "--snapshot", "20261201T000000Z"}, 2, "no effect with --check"},
 		{"sealed committed lock", []string{image, "--spec", spec, "--out", sealed}, 44, "is sealed"},
+		{"merge without an architecture", []string{"--spec", spec, "--out", missing, "--merge", sealed}, 2, "want arch=lock"},
+		{"merge with debs", []string{"--spec", spec, "--out", missing, "--merge", "amd64=" + sealed, "--debs", "local/nvke=out"}, 2, "--debs has no effect with --merge"},
+		{"merge one architecture twice", []string{"--spec", spec, "--out", missing, "--merge", "amd64=" + sealed, "--merge", "amd64=" + sealed}, 2, "names amd64 twice"},
+		{"merge a missing lock", []string{"--spec", spec, "--out", missing, "--merge", "amd64=" + missing}, 48, "does not exist"},
+		{"merge a sealed lock", []string{"--spec", spec, "--out", missing, "--merge", "amd64=" + sealed}, 44, "is sealed"},
+		{"merge another series' locks", []string{"--spec", spec, "--out", missing, "--merge", "amd64=" + other, "--merge", "arm64=" + other}, 41, "resolved from another spec"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -58,6 +65,28 @@ func TestLockCommandRefusesBeforeResolving(t *testing.T) {
 			require.Empty(t, stdout.String())
 		})
 	}
+}
+
+// TestLockCommandMerge writes the committed lock back from its own two
+// architectures, as the relock workflow's merge job does.
+func TestLockCommandMerge(t *testing.T) {
+	committed := filepath.Join("..", "..", "release", "26.04.lock.yaml")
+	want, err := os.ReadFile(committed)
+	require.NoError(t, err)
+	out := filepath.Join(t.TempDir(), "26.04.lock.yaml")
+	t.Setenv("NVKE_OS_RESOLVER_IMAGE", "")
+
+	app := oscli.NewApp("nvke-os", "test", "v1.2.3", oscli.LockCommand())
+	var stdout, stderr bytes.Buffer
+	got := oscli.Run(context.Background(), app, []string{
+		"nvke-os", "lock", "--spec", filepath.Join("..", "..", "release", "26.04.yaml"),
+		"--out", out, "--merge", "amd64=" + committed, "--merge", "arm64=" + committed,
+	}, &stdout, &stderr)
+	require.Equal(t, 0, got, "stderr=%q", stderr.String())
+	require.Contains(t, stdout.String(), "wrote "+out)
+	written, err := os.ReadFile(out)
+	require.NoError(t, err)
+	require.Equal(t, string(want), string(written), "merging a lock's own architectures reproduces it")
 }
 
 // sealedCopy seals a committed lock as publish would: every entry pinned.

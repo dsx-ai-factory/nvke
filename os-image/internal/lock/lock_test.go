@@ -294,6 +294,54 @@ func TestRenderDependsOnTheKernelTools(t *testing.T) {
 	assert.Contains(t, Render(spec, "arm64")[0], "linux-nvidia-64k, grub-efi-arm64-signed, nvke-node-kata\n", "an architecture without tools is unchanged")
 }
 
+func TestCombine(t *testing.T) {
+	spec, o, _ := setup(t)
+	amd64, err := Resolve(context.Background(), spec, o)
+	require.NoError(t, err)
+	arm64 := func() *release.Lock {
+		l := *amd64
+		l.Packages = map[string][]release.LockedPackage{
+			"arm64": {{Name: "bash", Arch: "arm64", Version: "5.2-1", Origin: "ubuntu", Size: 1, SHA256: sumA, Filename: "pool/b.deb"}},
+		}
+		return &l
+	}
+
+	combined, err := Combine(spec, map[string]*release.Lock{"amd64": amd64, "arm64": arm64()})
+	require.NoError(t, err)
+	assert.Equal(t, amd64.Packages["amd64"], combined.Packages["amd64"])
+	assert.Equal(t, arm64().Packages["arm64"], combined.Packages["arm64"])
+	assert.Equal(t, amd64.Metadata, combined.Metadata)
+
+	stale := arm64()
+	stale.Metadata.Spec = "sha256:" + sumB
+	bothStale := func(l *release.Lock) *release.Lock {
+		c := *l
+		c.Metadata.Spec = "sha256:" + sumB
+		return &c
+	}
+	otherResolver := arm64()
+	otherResolver.Metadata.Resolver.Version += "-other"
+	empty := arm64()
+	empty.Packages = map[string][]release.LockedPackage{}
+	for name, tc := range map[string]struct {
+		parts map[string]*release.Lock
+		want  string
+	}{
+		"another spec":            {map[string]*release.Lock{"amd64": amd64, "arm64": stale}, "arm64 lock was resolved from another spec"},
+		"both from another spec":  {map[string]*release.Lock{"amd64": bothStale(amd64), "arm64": stale}, "amd64 lock was resolved from another spec"},
+		"another resolver":        {map[string]*release.Lock{"amd64": amd64, "arm64": otherResolver}, "resolved from other inputs"},
+		"an architecture missing": {map[string]*release.Lock{"amd64": amd64}, "no lock for arm64"},
+		"a part without its arch": {map[string]*release.Lock{"amd64": amd64, "arm64": empty}, "has no arm64 packages"},
+		"an unknown architecture": {map[string]*release.Lock{"amd64": amd64, "arm64": arm64(), "riscv64": arm64()}, "riscv64 is not an architecture"},
+		"nothing":                 {map[string]*release.Lock{}, "no locks to combine"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Combine(spec, tc.parts)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
+
 func TestMergeKeepsOtherArchitectures(t *testing.T) {
 	spec, o, _ := setup(t)
 	amd64, err := Resolve(context.Background(), spec, o)
