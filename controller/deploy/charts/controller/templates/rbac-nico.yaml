@@ -19,6 +19,13 @@ rules:
       - patch
       - update
       - watch
+  # The NVKEControlPlane reconciler clones this template for each replica.
+  - apiGroups:
+      - infrastructure.cluster.x-k8s.io
+    resources:
+      - nicomachinetemplates
+    verbs:
+      - get
   - apiGroups:
       - apiextensions.k8s.io
     resources:
@@ -26,6 +33,7 @@ rules:
     resourceNames:
       - nicoclusters.infrastructure.cluster.x-k8s.io
       - nicomachines.infrastructure.cluster.x-k8s.io
+      - nicomachinetemplates.infrastructure.cluster.x-k8s.io
     verbs:
       - get
 ---

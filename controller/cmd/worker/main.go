@@ -337,8 +337,9 @@ func main() {
 
 	if cfg.ClusterAPIControlPlaneEnabled {
 		if err := (&nvkecontrolplane.NVKEControlPlaneReconciler{
-			Client: k8sControllerManager.GetClient(),
-			Scheme: k8sControllerManager.GetScheme(),
+			Client:    k8sControllerManager.GetClient(),
+			Scheme:    k8sControllerManager.GetScheme(),
+			APIReader: k8sControllerManager.GetAPIReader(),
 		}).SetupWithManager(k8sControllerManager); err != nil {
 			logger.Error("Failed to set up NVKEControlPlane controller", "error", err)
 			os.Exit(1)
