@@ -358,18 +358,18 @@ The install stops at the component that failed. Fix the cause and run the same c
 - **Cause:** The node provisioned for longer than the timeout, 2 hours by default.
 - **Fix:** Fix what the replacement node's step message waits on. To keep a stuck node for diagnosis, set `provisioningMonitorDisabled` on the pool, as described in [Manage node pools](../workload-clusters/node-pools.md#control-automatic-node-replacement).
 
-### A control-plane node removal does not complete
+### A node removal does not complete
 
-- **Symptom:** The `deleting` condition of a control-plane node stays `True`, and its message starts with `Draining Kubernetes node`. Between attempts, the message gives the last error. For example, the error gives the pods that NVKE waits for and the PodDisruptionBudget that refuses an eviction. While NVKE removes a node, it does not update the `kubernetesReady`, `kubernetesUnschedulable` and `nodeAgentReady` conditions of the node. To see the message and the ID of the node, list the control-plane nodes:
+- **Symptom:** The `deleting` condition of a worker or control-plane node stays `True`, and its message starts with `Draining Kubernetes node`. Between attempts, the message gives the last error. For example, the error gives the pods that NVKE waits for and the PodDisruptionBudget that refuses an eviction. While NVKE removes a node, it does not update the `kubernetesReady`, `kubernetesUnschedulable` and `nodeAgentReady` conditions of the node. To see the message and the ID of the node, list the nodes being deleted:
 
   ```bash
   curl -s "http://<MANAGEMENT_ADDRESS>:30080/api/nodes?clusterName=<WORKLOAD_CLUSTER>" \
-    | jq -r '.nodes[] | select(.controlPlane) | [.id, .name, .conditions.deleting.message] | @tsv'
+    | jq -r '.nodes[] | select(.conditions.deleting.status == "True") | [.id, .name, .conditions.deleting.message] | @tsv'
   ```
 
   `<MANAGEMENT_ADDRESS>` and `<WORKLOAD_CLUSTER>` are as in [Cluster and node state](#cluster-and-node-state).
-- **Cause:** In this removal, NVKE does not force-delete the pods of the node. It tries the drain again with no time limit, as described in [Create a workload cluster](../workload-clusters/create.md#control-plane-node-removal).
-- **Fix:** Remove the cause that the error gives.
+- **Cause:** In this removal, NVKE does not force-delete the pods of the node. It tries the drain again with no time limit, as described in [Manage node pools](../workload-clusters/node-pools.md#replace-a-node) and [Create a workload cluster](../workload-clusters/create.md#control-plane-node-removal).
+- **Fix:** Resolve the error in the message. If a PodDisruptionBudget blocks eviction, check whether replacement pods can run on another node. Add capacity if needed and wait for the replicas to become ready. NVKE retries automatically.
 
 ## Workload cluster access
 

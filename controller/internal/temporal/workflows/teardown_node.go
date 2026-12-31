@@ -218,7 +218,7 @@ func prepareNodeForInfrastructureDeletion(
 		return false, nil
 	}
 
-	if err := drainNode(ctx, input, node, isControlPlane); err != nil {
+	if err := drainNode(ctx, input, node); err != nil {
 		return false, fmt.Errorf("failed to drain node: %w", err)
 	}
 
@@ -304,11 +304,13 @@ func hasJoinedControlPlaneNodeExcluding(ctx workflow.Context, clusterID, exclude
 	return false, nil
 }
 
-func drainNode(ctx workflow.Context, input TeardownNodeInput, node db.Node, isControlPlane bool) error {
+func drainNode(ctx workflow.Context, input TeardownNodeInput, node db.Node) error {
 	logger := workflow.GetLogger(ctx)
 	var a *activities.Activities
 
-	forceDrainOnFailure := !isControlPlane || input.ForceUnreachable
+	// A drain timeout does not mean the node is unreachable. A PodDisruptionBudget
+	// can block eviction on a healthy node.
+	forceDrainOnFailure := input.ForceUnreachable
 
 	logger.Info("Draining node", "nodeID", input.NodeID, "nodeName", node.Name, "forceDrainOnFailure", forceDrainOnFailure)
 	if err := workflow.ExecuteActivity(

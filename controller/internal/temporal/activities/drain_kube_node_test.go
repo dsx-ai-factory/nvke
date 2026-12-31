@@ -160,7 +160,7 @@ func TestDrainKubeNodeForceDeletesAllRemainingPodsAfterGracefulFailure(t *testin
 	require.Equal(t, "true", node.Labels[drainedNodeLabel])
 }
 
-func TestDrainKubeNodeDoesNotForceDeleteControlPlanePods(t *testing.T) {
+func TestDrainKubeNodeRespectsPodDisruptionBudgetByDefault(t *testing.T) {
 	fixture := newDrainKubeNodeFixture(t, true,
 		drainTestPod("protected", corev1.PodRunning, controlledBy("apps/v1", "ReplicaSet", "protected")),
 	)
@@ -259,8 +259,8 @@ func TestDrainKubeNodeEvictsTheOtherPodsWhenAnEvictionFails(t *testing.T) {
 		name                string
 		forceDrainOnFailure bool
 	}{
-		{name: "control-plane drain fails and gives the failed eviction"},
-		{name: "worker drain force-deletes after the other evictions", forceDrainOnFailure: true},
+		{name: "normal drain fails and gives the failed eviction"},
+		{name: "forced drain deletes the remaining pods after the other evictions", forceDrainOnFailure: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newDrainKubeNodeFixture(t, true,
