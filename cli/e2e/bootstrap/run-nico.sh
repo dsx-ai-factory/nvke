@@ -138,6 +138,11 @@ KUBECONFIG_DIR="$(mktemp -d)"
 export KUBECONFIG="${KUBECONFIG_DIR}/config"
 export KUBECACHEDIR="${KUBECONFIG_DIR}/cache"
 CNI_BUNDLE_DIR="$(mktemp -d)"
+# Where a sourced library puts a temporary file; etcd-lib.sh writes raw etcd
+# ciphertext here, which must not outlive even a failed run. run.sh hands the
+# same directory to its teardown instead of deferring it.
+E2E_SCRATCH_DIR="$(mktemp -d)"
+export E2E_SCRATCH_DIR
 # What the site spec's infra.nico and infra.nico.releases name.
 TOKEN_FILE="${SIM_STATE_DIR}/bootstrap-nico.token"
 # The command refuses to overwrite a key file, so each run writes its own, which
@@ -221,7 +226,7 @@ cleanup() {
     chown -R "${SUDO_UID}:${SUDO_GID:-${SUDO_UID}}" "${DIAGNOSTICS_DIR}" || true
   fi
   rm -f "${TENANT_KUBECONFIG}" "${RENDERED_SITESPEC}" "${BOOTSTRAP_LOG}"
-  rm -rf "${KUBECONFIG_DIR}" "${CNI_BUNDLE_DIR}" "${SIM_STATE_DIR}" "${BGP_RENDER_DIR}"
+  rm -rf "${KUBECONFIG_DIR}" "${CNI_BUNDLE_DIR}" "${SIM_STATE_DIR}" "${BGP_RENDER_DIR}" "${E2E_SCRATCH_DIR}"
 }
 trap cleanup EXIT
 

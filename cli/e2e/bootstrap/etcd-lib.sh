@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # The etcd-encryption checks shared by run.sh and run-nico.sh. Source it; it
-# defines functions only. The caller defines log, fail and defer.
+# defines functions only. The caller defines log and fail, and sets
+# E2E_SCRATCH_DIR to a directory it removes on exit.
 #
 # Two checks. The first reads a Secret straight out of etcd and looks at the
 # bytes: secretbox envelope present, plaintext absent. It is the only way to
@@ -32,10 +33,12 @@ check_etcd_encrypted_at_rest() {
     -o jsonpath='{.items[0].metadata.name}')
   [ -n "${etcd_pod}" ] || fail "no etcd pod found in kube-system"
   # The raw value goes to a file, not a variable, so its bytes never reach the
-  # log. Removed on exit like everything else this suite creates.
+  # log. It is written under the caller's scratch directory, which the caller
+  # removes on exit: the line below removes it on the way out, but every check
+  # between here and there exits on failure, and ciphertext must not outlive a
+  # failed run either.
   local raw_value
-  raw_value=$(mktemp)
-  defer rm -f "${raw_value}"
+  raw_value=$(mktemp "${E2E_SCRATCH_DIR:-${TMPDIR:-/tmp}}/etcd-raw-value-XXXXXX")
   kubectl --kubeconfig "${kubeconfig}" -n kube-system exec "${etcd_pod}" -c etcd -- \
     etcdctl --endpoints=https://127.0.0.1:2379 \
       --cacert=/etc/kubernetes/pki/etcd/ca.crt \

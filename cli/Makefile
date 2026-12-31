@@ -73,7 +73,7 @@ NVKECTL_LDFLAGS := \
 
 .PHONY: build build-cross test test-artifact test-e2e-bootstrap test-e2e-bootstrap-nico fmt lint license file-license-check check-no-docker \
 	ensure-capd-image ensure-provisioned-provider-image images \
-	nodes-up nodes-down nodes-status nodes-hosts nodes-attested
+	nodes-up nodes-down nodes-status nodes-hosts nodes-attested teardown teardown-plan
 
 # The platforms shipped on a release. nvkectl is the one binary here a human
 # downloads, so it is cross-built; the others are deployed, not fetched.
@@ -248,6 +248,26 @@ nodes-down:
 
 nodes-status:
 	$(GO) run ./e2e/bootstrap/substrate/cmd/nodes status
+
+# Removes what a run.sh bootstrap e2e run creates: the node containers above,
+# the kept bootstrap cluster, the host network state, nico-sim and its workers,
+# the BGP speaker and the suite's scratch paths. run.sh's EXIT path runs the
+# same command; this target is for a host an interrupted run, or
+# NVKECTL_E2E_KEEP=1, left dirty. The steps are idempotent, so it is safe on a
+# clean host. Needs root for the iptables and `ip` steps.
+#
+# run-nico.sh is not covered. It keeps its own EXIT trap, and the resources it
+# names -- nvkectl-e2e-nico-bgp, the nvkectl-e2e-nico-nodes network and the
+# nvkectl-e2e-nico-anchor container -- are not the ones this configuration
+# holds, so a nico run killed before its trap is not swept up here.
+#
+# `teardown-plan` lists the steps `teardown` would execute. It inspects
+# nothing, so it reports what would be attempted, not what is on the host.
+teardown:
+	$(GO) run ./e2e/bootstrap/teardown/cmd/teardown run
+
+teardown-plan:
+	$(GO) run ./e2e/bootstrap/teardown/cmd/teardown plan
 
 # TPM attestation stage of the bootstrap e2e. Split in two because
 # the stage straddles a `nvkectl bootstrap site` invocation: the thumbprints go

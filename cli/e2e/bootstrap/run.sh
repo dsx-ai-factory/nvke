@@ -85,6 +85,13 @@ NODE_NETWORK="${NVKECTL_E2E_NETWORK:-nvkectl-e2e-nodes}"
 NODE_SUBNET="${NVKECTL_E2E_SUBNET:-172.26.0.0/24}"
 # Stage 6, the self-adoption, runs only with NVKECTL_E2E_SELF_ADOPT=1.
 SELF_ADOPT="${NVKECTL_E2E_SELF_ADOPT:-0}"
+# Whether the EXIT path removes what this run created. 1 keeps the cluster, its
+# node containers, the host network state and the kubeconfig that reaches them,
+# which is what makes a finished run inspectable. A kept run leaves the host
+# dirty for the next one -- a bootstrap cluster left behind trips its stage 2 --
+# so clear it with `make -C cli teardown`. Same variable substrate.Config.Keep
+# reads, so one switch governs the node containers and everything around them.
+KEEP_CLUSTER="${NVKECTL_E2E_KEEP:-0}"
 NODE1="nvkectl-e2e-${NODE_PREFIX}1"
 # The port nvke-agent listens on, as the site spec's nodeAgentPort defaults it.
 NODE_AGENT_PORT=15005
@@ -144,7 +151,9 @@ if [ -n "${CONTROL_PLANE_VIP}" ] && ! command -v jq >/dev/null 2>&1; then
   exit 1
 fi
 # FRR learns the VIP /32 from kube-vip and installs it in the host routing table.
-BGP_CONTAINER="nvkectl-e2e-bgp"
+# Read here as well as by the teardown, so a host that overrides it does not
+# leave this suite's speaker behind while the teardown removes another name.
+BGP_CONTAINER="${NVKECTL_E2E_BGP_CONTAINER:-nvkectl-e2e-bgp}"
 FRR_IMAGE="${NVKECTL_E2E_FRR_IMAGE:-quay.io/frrouting/frr:9.1.0}"
 REPO_ROOT="$(dirname "${CLI_DIR}")"
 BGP_FILES_DIR="${REPO_ROOT}/controller/hack/bgp-containers"
@@ -176,6 +185,12 @@ export NVKECTL_BOOTSTRAP_DIAGNOSTICS_DIR="${DIAGNOSTICS_DIR}"
 KUBECONFIG_DIR="$(mktemp -d)"
 export KUBECONFIG="${KUBECONFIG_DIR}/config"
 CNI_BUNDLE_DIR="$(mktemp -d)"
+# Where a sourced library puts a temporary file. A library cannot register its
+# own removal now that the teardown is declarative and runs from one place, so
+# it writes here and this directory goes with the rest. etcd-lib.sh puts raw
+# etcd ciphertext in it, which must not outlive even a failed run.
+E2E_SCRATCH_DIR="$(mktemp -d)"
+export E2E_SCRATCH_DIR
 
 # KUBECONFIG alone is not enough: helm caches API discovery under ~/.kube/cache
 # and creates ~/.kube mode 0750 to do it, root-owned under `sudo -E`.
@@ -496,13 +511,30 @@ scan_known_secrets() {
   log "PASS: no known secret value in the bootstrap output or its diagnostics"
 }
 
-# defer registers a command for the EXIT trap, which runs registrations in
-# reverse order. Register the teardown *before* the operation it undoes: under
-# `set -e` an operation can fail partway and exit on the spot, so the teardown
-# has to already be there. Each one is best-effort, so a partial state never
-# blocks the rest.
-DEFERRED=()
-defer() { DEFERRED+=("$*"); }
+# run_teardown removes everything this run created: the node containers, the
+# kept bootstrap cluster, the host network state, nico-sim and its workers, the
+# BGP speaker and the scratch paths below.
+#
+# The steps live in e2e/bootstrap/teardown, not here. They used to be shell
+# functions this file registered with a `defer` as each resource appeared,
+# which left a run killed before the registration with nothing to clean it up.
+# The Go steps instead describe what the run owns and remove it if present, so
+# the same command also sweeps a host an earlier run left dirty.
+#
+# KEEP_CLUSTER=1 removes nothing and names the steps it skipped, which leaves
+# the cluster and the kubeconfig that reaches it available to inspect. The
+# credential material goes either way: the etcd key, the values the secret scan
+# was given and the raw ciphertext beside them are not what a kept run is for.
+run_teardown() {
+  "${GO}" run -C "${CLI_DIR}" ./e2e/bootstrap/teardown/cmd/teardown \
+    -keep="${KEEP_CLUSTER}" \
+    -sim-pidfile "${SIM_STATE_DIR}/nico-sim.pid" \
+    -scratch-files "${TENANT_KUBECONFIG},${BOOTSTRAP_LOG}" \
+    -scratch-dirs "${KUBECONFIG_DIR},${CNI_BUNDLE_DIR},${BGP_RENDER_DIR},${SIM_STATE_DIR}" \
+    -secret-files "${ETCD_KEY_FILE},${KNOWN_SECRETS_FILE}" \
+    -secret-dirs "${E2E_SCRATCH_DIR}" \
+    run || true
+}
 
 cleanup() {
   local status=$? i
@@ -522,9 +554,7 @@ cleanup() {
     log "removing ${DIAGNOSTICS_DIR}: it may hold a credential, and CI uploads it"
     rm -rf "${DIAGNOSTICS_DIR}"
   fi
-  for ((i = ${#DEFERRED[@]} - 1; i >= 0; i--)); do
-    eval "${DEFERRED[$i]}" || true
-  done
+  run_teardown
 
   # Same cause as the KUBECONFIG scratch path above: under `sudo -E` nvkectl
   # writes this bundle as root, and the CI step that uploads it runs as the
@@ -535,8 +565,6 @@ cleanup() {
     chown -R "${SUDO_UID}:${SUDO_GID:-${SUDO_UID}}" "${DIAGNOSTICS_DIR}" || true
   fi
 
-  rm -f "${TENANT_KUBECONFIG}" "${ETCD_KEY_FILE}" "${BOOTSTRAP_LOG}" "${KNOWN_SECRETS_FILE}"
-  rm -rf "${KUBECONFIG_DIR}" "${CNI_BUNDLE_DIR}" "${BGP_RENDER_DIR}" "${SIM_STATE_DIR}"
   if [ "${scan_failed}" -ne 0 ] && [ "${status}" -eq 0 ]; then
     exit 1
   fi
@@ -557,10 +585,6 @@ wait_until() {
 }
 
 # The teardowns that defer registers, one per thing created.
-teardown_nodes() {
-  log "tearing down fake node containers"
-  make -C "${CLI_DIR}" nodes-down || true
-}
 # Bare, kind asks Docker, sees none of nerdctl's clusters and answers "no"
 # without checking, so ask the provider `bootstrap site` used.
 kind_lists_bootstrap_cluster() {
@@ -568,42 +592,15 @@ kind_lists_bootstrap_cluster() {
     grep -Fxq "${BOOTSTRAP_KIND_CLUSTER}"
 }
 
-# `bootstrap site` is given --keep-bootstrap-cluster, so this suite owns the
-# kept cluster's removal; one left behind would trip the next run's stage 2.
-# The failure-path net; the happy path deletes at the end, where it can assert.
-teardown_bootstrap_cluster() {
-  log "tearing down the kept bootstrap kind cluster"
-  KIND_EXPERIMENTAL_PROVIDER=nerdctl \
-    kind delete cluster --name "${BOOTSTRAP_KIND_CLUSTER}" || true
-}
-remove_forward_rules() {
-  log "removing the cross-bridge forwarding rules"
-  iptables -D FORWARD -i "$1" -o "$2" -j ACCEPT 2>/dev/null || true
-  iptables -D FORWARD -i "$2" -o "$1" -j ACCEPT 2>/dev/null || true
-}
+# remove_spire_vip drops the SPIRE VIP from the node bridge mid-run, once the
+# bootstrap SPIRE behind it is gone and a worker must not get the address. The
+# EXIT path removes it through e2e/bootstrap/teardown, which is idempotent, so
+# calling both is safe.
 remove_spire_vip() {
   log "removing ${SPIRE_VIP} from $1"
   ip address del "${SPIRE_VIP}/32" dev "$1" 2>/dev/null || true
 }
 
-remove_vip_forward_rule() {
-  iptables -D FORWARD -i "$1" -o "$1" -j ACCEPT 2>/dev/null || true
-}
-stop_sim() {
-  log "stopping nico-sim"
-  if [ -s "${SIM_STATE_DIR}/nico-sim.pid" ]; then
-    kill "$(cat "${SIM_STATE_DIR}/nico-sim.pid")" 2>/dev/null || true
-  fi
-}
-remove_sim_nodes() {
-  local ids
-  ids="$(nerdctl ps -aq --filter "label=${SIM_LABEL}" 2>/dev/null || true)"
-  if [ -n "${ids}" ]; then
-    log "removing the worker containers nico-sim created"
-    # shellcheck disable=SC2086
-    nerdctl rm -f ${ids} >/dev/null 2>&1 || true
-  fi
-}
 # node_bridge prints the host bridge of the fake nodes' network.
 node_bridge() {
   local id
@@ -762,11 +759,10 @@ if [ ! -e /sys/module/openvswitch ]; then
 fi
 
 log "starting fake node containers"
-# `nodes-up` can fail after creating some containers; `nodes-down` is safe
+# `nodes-up` can fail after creating some containers; the teardown is safe
 # against a partial or nonexistent fixture, and diagnostics are only worth
 # collecting once there are nodes to ask.
 nodes_started=true
-defer teardown_nodes
 make -C "${CLI_DIR}" nodes-up
 
 log "PASS: all fake nodes are up with TPM and SPIRE services ready"
@@ -901,7 +897,14 @@ fi
 # public hardened charts, needing no registry credential of their own.
 # The command never overwrites a key file and refuses to start over one, so a
 # leftover from an interrupted run has to go first.
-rm -f "${ETCD_KEY_FILE}" "${KNOWN_SECRETS_FILE}"
+#
+# The bootstrap log goes with them, and for a sharper reason: the attach below
+# greps it for "bootstrap kind cluster ready" to decide this run's cluster is
+# up. One left by an earlier run already holds that line, so the attach fires
+# against a cluster that does not exist yet and the run fails claiming the
+# control plane is not on the kind network. The EXIT path used to remove this
+# file on every run, which hid the problem until NVKECTL_E2E_KEEP=1 kept it.
+rm -f "${ETCD_KEY_FILE}" "${KNOWN_SECRETS_FILE}" "${BOOTSTRAP_LOG}"
 
 log "running: nvkectl bootstrap site -f ${RENDERED_SITESPEC} --keep-bootstrap-cluster --timeout 15m" \
   "via the e2e_bootstrap TestE2E_ tests" \
@@ -914,7 +917,6 @@ log "running: nvkectl bootstrap site -f ${RENDERED_SITESPEC} --keep-bootstrap-cl
 #
 # --keep-bootstrap-cluster: this suite's EXIT trap removes the cluster, and the
 # teardown registers here because the command can fail after creating it.
-defer teardown_bootstrap_cluster
 # The command is run by TestE2E_BootstrapSite rather than invoked here, so that
 # starting it, giving it a process group and reaping that group are stated once
 # in Go instead of twice in shell. It writes nvkectl's output to BOOTSTRAP_LOG,
@@ -1059,15 +1061,12 @@ attach_bootstrap_to_node_network() {
   kind_bridge="br-${kind_id:0:12}"
   ip link show "${kind_bridge}" >/dev/null || return 1
 
-  defer "remove_forward_rules ${kind_bridge} ${node_bridge}"
   iptables -I FORWARD 1 -i "${kind_bridge}" -o "${node_bridge}" -j ACCEPT || return 1
   iptables -I FORWARD 1 -i "${node_bridge}" -o "${kind_bridge}" -j ACCEPT || return 1
   # VIP traffic enters and leaves the same node bridge.
   if [ -n "${CONTROL_PLANE_VIP}" ]; then
-    defer "remove_vip_forward_rule ${node_bridge}"
     iptables -I FORWARD 1 -i "${node_bridge}" -o "${node_bridge}" -j ACCEPT || return 1
   fi
-  defer "remove_spire_vip ${node_bridge}"
   ip address replace "${SPIRE_VIP}/32" dev "${node_bridge}" || return 1
 }
 
@@ -1452,10 +1451,9 @@ if [ "${SELF_ADOPT}" = 1 ]; then
 
   # The environment mirrors controller/hack/nico-provider/run-nico-sim.sh, with
   # the container CLI swapped for nerdctl and the node network named explicitly.
-  # Registered after teardown_nodes, so the workers go before their network.
+  # The teardown removes these workers before the node containers, so they go
+  # before the network they are on.
   log "starting nico-sim on ${GATEWAY}:${SIM_PORT}"
-  defer remove_sim_nodes
-  defer stop_sim
   (
     cd "${NICO_SIM_DIR}"
     mkdir -p "${SIM_STATE_DIR}/files"
