@@ -1080,6 +1080,32 @@ func TestPatchAPIServerManifest_PrunesOldBackups(t *testing.T) {
 	assert.Len(t, listPatchBackups(t, srv), maxAPIServerManifestBackups)
 }
 
+func TestPlanFileStagingUsesCleanedPaths(t *testing.T) {
+	// The production agent has no root prefix. A fixture root would clean
+	// these paths before inspecting them and hide a mismatch with the writer.
+	srv := &NodeAgentServer{}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	config := filepath.Join(dir, "config.yaml")
+	obsolete := filepath.Join(dir, "old.yaml")
+	require.NoError(t, os.WriteFile(config, []byte("previous"), 0o600))
+	require.NoError(t, os.WriteFile(obsolete, []byte("obsolete"), 0o600))
+
+	// Neither lookup can traverse the absent intermediate directory.
+	// The writer already cleans the path before opening it.
+	files := []*pb.File{{
+		Path:    dir + "/unused/../config.yaml",
+		Content: []byte("updated"),
+		Mode:    0o600,
+		Owner:   "root:root",
+	}}
+	staging, changed, err := srv.planFileStaging(files, []string{dir + "/unused/../old.yaml"})
+	require.NoError(t, err)
+	require.True(t, changed)
+	assert.Equal(t, []byte("previous"), staging.overwritten[config].content)
+	assert.Equal(t, []string{obsolete}, staging.toRemove)
+}
+
 func TestPatchAPIServerManifest_RemovesFilesWhenManifestUnchanged(t *testing.T) {
 	// Retry scenario: the manifest and staged files already match, but a
 	// remove_files entry still exists on disk. Deleting a file the manifest no
