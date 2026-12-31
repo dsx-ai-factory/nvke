@@ -85,6 +85,11 @@ func guardLiveNodeDelete(ctx context.Context, tx db.Tx, nodeID uuid.UUID, allowW
 	}
 
 	if dbNode.ControlPlane {
+		// Acknowledge the intent on the locked row without admitting a new
+		// mutation. The controller still checks the credential lock before teardown.
+		if IsDeleteRequested(dbNode) {
+			return db.Node{}, ErrDeleteAlreadyRequested
+		}
 		if db.ControlPlaneMutationBlocked(cluster) {
 			return db.Node{}, db.ErrControlPlaneMutationBlocked
 		}
