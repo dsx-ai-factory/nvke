@@ -45,6 +45,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/installmanifest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
+	"github.com/dsx-ai-factory/nvke/cli/schemas/v1alpha1"
 )
 
 const (
@@ -294,44 +295,83 @@ func bootstrapSettings() []string {
 	return names
 }
 
-// The bundle variables select the bundles to bootstrap from. Each bundle is <registry>/<repository>@sha256:<digest>.
 const (
-	seedBundleEnv            = "NVKECTL_SEED_BUNDLE"
-	managementPlaneBundleEnv = "NVKECTL_MANAGEMENT_PLANE_BUNDLE"
-	bundleSignerKeyEnv       = "NVKECTL_BUNDLE_SIGNER_KEY" // Path of the Cosign public key.
+	bundleSignerKeyEnv          = "NVKECTL_BUNDLE_SIGNER_KEY"           // Path of the Cosign public key.
+	allowUnsignedLocalBundleEnv = "NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE" // "1" accepts a local archive, which has no signature.
 )
 
 // capnicoComponent is the seed bundle component that installs CAPNICo, the NICo infrastructure provider.
 const capnicoComponent = "capnico"
 
-// selectedBundles returns the bundles that the bundle variables name. A non-empty selection holds the seed bundle.
-// It is a placeholder until nvkectl reads an install manifest. The variables are subject to change.
-func selectedBundles() (map[installmanifest.BundleType]installmanifest.BundleDescriptor, error) {
-	selected := map[installmanifest.BundleType]installmanifest.BundleDescriptor{}
-	for _, bundle := range []struct {
-		bundleType installmanifest.BundleType
-		variable   string
-	}{
-		{installmanifest.SeedBundle, seedBundleEnv},
-		{installmanifest.ManagementPlaneBundle, managementPlaneBundleEnv},
-	} {
-		value := os.Getenv(bundle.variable)
-		if value == "" {
-			continue
+// installManifestEnableEnv gates the management plane document, which is a work in progress.
+const installManifestEnableEnv = "NVKECTL_ENABLE_INSTALL_MANIFEST"
+
+// managementPlaneDocument returns the bytes of the file at path and whether it holds a management plane document.
+// It reads a regular file only, because the site spec loader reads the file again and a pipe yields its bytes once.
+// The site spec loader reports a file that cannot be read or decoded.
+func managementPlaneDocument(path string) ([]byte, bool) {
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return nil, false
+	}
+	raw, _ := os.ReadFile(path)
+	var document struct {
+		Kind string `yaml:"kind"`
+	}
+	return raw, yaml.Unmarshal(raw, &document) == nil && document.Kind == v1alpha1.ManagementPlaneKind
+}
+
+// loadManagementPlane reads the management plane document in raw, which the file at path holds, and the install manifest it pins.
+func loadManagementPlane(
+	ctx context.Context,
+	path string,
+	raw []byte,
+	opts *bootstrapSiteOptions,
+	openRepository func(string) (oras.ReadOnlyTarget, error),
+) (*sitespec.SiteSpec, *v1alpha1.InstallManifest, string, error) {
+	if os.Getenv(installManifestEnableEnv) != "1" {
+		return nil, nil, "", fmt.Errorf("%s is a management plane document, which is a work in progress and not available yet; set %s=1 to enable it",
+			path, installManifestEnableEnv)
+	}
+	if overrides := imageOverrides(opts); len(overrides) > 0 {
+		return nil, nil, "", fmt.Errorf("%s cannot be set with a management plane document: the bundles of its install manifest select the images",
+			strings.Join(overrides, ", "))
+	}
+	plane, err := v1alpha1.DecodeManagementPlane(raw)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("%s: %w", path, err)
+	}
+	manifest, manifestDir, err := installmanifest.ReadPinnedManifest(ctx, plane.Spec.InstallManifestRef, filepath.Dir(path), openRepository)
+	if err != nil {
+		return nil, nil, "", fmt.Errorf("management plane file %s: %w", path, err)
+	}
+	inv, err := sitespec.FromManagementPlane(plane, sitespec.Provider(manifest.Spec.BootstrapInfraProvider), path,
+		sitespec.WithAllowControlPlaneWithoutVIP(opts.allowControlPlaneWithoutVIP))
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return inv, manifest, manifestDir, nil
+}
+
+// imageOverrides returns the flags and variables that are set and that name an NVKE image.
+func imageOverrides(opts *bootstrapSiteOptions) []string {
+	var set []string
+	if opts.controllerImage != "" {
+		set = append(set, "--nvke-controller-image")
+	}
+	if opts.provisionedProviderImage != "" {
+		set = append(set, "--provisioned-provider-image")
+	}
+	if opts.release != "" {
+		set = append(set, "--release")
+	}
+	for _, name := range []string{"NVKECTL_NVKE_CONTROLLER_IMAGE", "NVKECTL_CAPI_PROVISIONED_IMAGE"} {
+		if os.Getenv(name) != "" {
+			set = append(set, name)
+		} else if old := envalias.Old(name); old != "" && os.Getenv(old) != "" {
+			set = append(set, old)
 		}
-		repository, pin, ok := strings.Cut(value, "@")
-		if !ok {
-			return nil, fmt.Errorf("%s must be <registry>/<repository>@sha256:<digest>, got %q", bundle.variable, value)
-		}
-		selected[bundle.bundleType] = installmanifest.BundleDescriptor{Repository: repository, Digest: pin, DeploymentTool: installmanifest.Helmfile}
 	}
-	if _, ok := selected[installmanifest.SeedBundle]; len(selected) > 0 && !ok {
-		return nil, fmt.Errorf("%s must be set: the seed bundle bootstraps the cluster", seedBundleEnv)
-	}
-	if len(selected) > 0 && os.Getenv(bundleSignerKeyEnv) == "" {
-		return nil, fmt.Errorf("%s must name the Cosign public key that signed the bundles", bundleSignerKeyEnv)
-	}
-	return selected, nil
+	return set
 }
 
 // cleanupTimeout bounds each post-failure cleanup step. The steps run on a
@@ -369,17 +409,39 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		logger.Warn(s.Warning(), "deprecated", s.Old, "replacement", s.New)
 	}
 
+	openRepository := opts.openRepository
+	if openRepository == nil {
+		openRepository = deploypath.Registries(nil)
+	}
 	// Step 1: load and validate the sitespec. Fail fast on any problem.
-	inv, err := sitespec.Load(opts.siteSpec, sitespec.WithAllowControlPlaneWithoutVIP(opts.allowControlPlaneWithoutVIP))
+	// The file is a site spec, or a management plane document that pins an install manifest.
+	// Only an install manifest selects bundles.
+	var (
+		inv         *sitespec.SiteSpec
+		manifest    *v1alpha1.InstallManifest
+		manifestDir string
+		fileKind    = "site spec"
+	)
+	raw, isManagementPlane := managementPlaneDocument(opts.siteSpec)
+	if isManagementPlane {
+		fileKind = "management plane"
+		path, absErr := filepath.Abs(opts.siteSpec)
+		if absErr != nil {
+			return absErr
+		}
+		inv, manifest, manifestDir, err = loadManagementPlane(ctx, path, raw, opts, openRepository)
+	} else {
+		inv, err = sitespec.Load(opts.siteSpec, sitespec.WithAllowControlPlaneWithoutVIP(opts.allowControlPlaneWithoutVIP))
+	}
 	if err != nil {
 		return err
 	}
 	run.SetLogFields(operationBootstrapSite, inv.ClusterName)
-	logger.Info("loaded site spec", "path", opts.siteSpec, "cluster", inv.ClusterName)
+	logger.Info("loaded "+fileKind, "path", opts.siteSpec, "cluster", inv.ClusterName)
 	// Checked before the dry-run return so --dry-run is the complete pre-flight,
 	// and together so one run reports every problem.
 	if err := errors.Join(inv.CheckBootstrapMode(opts.disableMTLS), inv.ValidateBootstrapReferences()); err != nil {
-		return fmt.Errorf("site spec file %s: %w", opts.siteSpec, err)
+		return fmt.Errorf("%s file %s: %w", fileKind, opts.siteSpec, err)
 	}
 	if warning := inv.NicoVIPWarning(); warning != "" {
 		logger.Warn(warning)
@@ -407,23 +469,24 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		return err
 	}
 
-	// Before the dry-run return, so a bundle variable that a real run rejects fails the dry run.
-	selected, err := selectedBundles()
-	if err != nil {
-		return err
-	}
-	fetcher := installmanifest.BundleFetcher{OpenRepository: opts.openRepository, Policy: installmanifest.SignerPolicy{PublicKey: os.Getenv(bundleSignerKeyEnv)}}
-	if fetcher.OpenRepository == nil {
-		fetcher.OpenRepository = deploypath.Registries(nil)
-	}
-	if len(selected) > 0 {
-		if err := fetcher.CheckDescriptors(selected); err != nil {
+	// Before the dry-run return, so a bundle that a real run rejects fails the dry run.
+	fetcher := installmanifest.BundleFetcher{OpenRepository: openRepository, ManifestDir: manifestDir, Policy: installmanifest.SignerPolicy{
+		PublicKey: os.Getenv(bundleSignerKeyEnv), AllowUnsignedLocal: os.Getenv(allowUnsignedLocalBundleEnv) == "1",
+	}}
+	if manifest != nil {
+		err := fetcher.CheckBundles(manifest)
+		switch {
+		case errors.Is(err, installmanifest.ErrSignerKeyRequired):
+			return fmt.Errorf("%w: set %s", err, bundleSignerKeyEnv)
+		case errors.Is(err, installmanifest.ErrUnsignedLocalBundle):
+			return fmt.Errorf("%w: set %s=1", err, allowUnsignedLocalBundleEnv)
+		case err != nil:
 			return err
 		}
 	}
 
 	if opts.dryRun {
-		fmt.Fprintln(out, "\nDry run: site spec is valid. No workflow dispatched.")
+		fmt.Fprintf(out, "\nDry run: %s is valid. No workflow dispatched.\n", fileKind)
 		return nil
 	}
 
@@ -435,8 +498,8 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	if err := requireContainerRuntime(opts.lookPath); err != nil {
 		return err
 	}
-	if _, ok := selected[installmanifest.SeedBundle]; ok {
-		if err := requireBundleTools(opts.lookPath); err != nil {
+	if manifest != nil {
+		if err := requireBundleTools(opts.lookPath, manifest); err != nil {
 			return err
 		}
 	}
@@ -467,7 +530,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 
 	// Fetch, verify and unpack the bundles before the cluster name is taken and Kind runs.
 	var bundles map[installmanifest.BundleType]nvkedeploy.UnpackedBundle
-	if len(selected) > 0 {
+	if manifest != nil {
 		var bundlesDir string
 		bundlesDir, err = os.MkdirTemp("", "nvke-bundle-")
 		if err != nil {
@@ -478,7 +541,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 				logger.Warn("could not remove the unpacked bundles", "dir", bundlesDir, "err", removeErr)
 			}
 		}()
-		bundles, err = fetchAndUnpackBundles(ctx, fetcher, selected, bundlesDir)
+		bundles, err = fetchAndUnpackBundles(ctx, fetcher, manifest, bundlesDir)
 		if err != nil {
 			return err
 		}
@@ -1467,15 +1530,15 @@ func requireContainerRuntime(lookPath func(string) (string, error)) error {
 	return nil
 }
 
-// fetchAndUnpackBundles fetches every bundle in selected and unpacks each one
+// fetchAndUnpackBundles fetches every bundle of manifest and unpacks each one
 // with its deployment tool into its own directory under dir.
 func fetchAndUnpackBundles(
 	ctx context.Context,
 	fetcher installmanifest.BundleFetcher,
-	selected map[installmanifest.BundleType]installmanifest.BundleDescriptor,
+	manifest *v1alpha1.InstallManifest,
 	dir string,
 ) (map[installmanifest.BundleType]nvkedeploy.UnpackedBundle, error) {
-	fetched, err := fetcher.FetchBundles(ctx, selected, os.Stderr)
+	fetched, err := fetcher.FetchBundles(ctx, manifest, os.Stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -1485,21 +1548,25 @@ func fetchAndUnpackBundles(
 		unpackDir := filepath.Join(dir, string(bundleType))
 		bundles[bundleType], err = nvkedeploy.UnpackBundle(ctx, string(bundleType), string(bundle.DeploymentTool), bundle.Archive, unpackDir)
 		if err != nil {
-			return nil, fmt.Errorf("unpack %s bundle %s: %w", bundleType, selected[bundleType].Digest, err)
+			return nil, fmt.Errorf("unpack %s bundle %s: %w", bundleType, bundle.Digest, err)
 		}
 	}
 	return bundles, nil
 }
 
-// requireBundleTools reports a missing cosign or helmfile before the bundles are fetched.
-func requireBundleTools(lookPath func(string) (string, error)) error {
+// requireBundleTools reports a missing helmfile, or a missing cosign for a bundle in a registry, before the bundles are fetched.
+func requireBundleTools(lookPath func(string) (string, error), manifest *v1alpha1.InstallManifest) error {
 	if lookPath == nil {
 		lookPath = exec.LookPath
 	}
-	for _, tool := range []struct{ name, use string }{
-		{extcmd.CosignProgram, "verify the bundle signatures"},
-		{extcmd.HelmfileProgram, "deploy the seed bundle"},
-	} {
+	tools := []struct{ name, use string }{{extcmd.HelmfileProgram, "deploy the seed bundle"}}
+	inRegistry := func(bundle *v1alpha1.Bundle) bool {
+		return bundle != nil && strings.HasPrefix(bundle.Location, "oci://")
+	}
+	if inRegistry(&manifest.Spec.SeedBundle) || inRegistry(manifest.Spec.ManagementPlaneBundle) {
+		tools = append(tools, struct{ name, use string }{extcmd.CosignProgram, "verify the bundle signatures"})
+	}
+	for _, tool := range tools {
 		if _, err := lookPath(tool.name); err != nil {
 			return fmt.Errorf("%s is required to %s but was not found on PATH: %w", tool.name, tool.use, err)
 		}

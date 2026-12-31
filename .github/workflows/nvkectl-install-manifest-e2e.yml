@@ -30,6 +30,7 @@ on:
       - 'cli/internal/ocifile/**'
       - 'cli/internal/redact/**'
       - 'cli/internal/deploypath/registry.go'
+      - 'cli/schemas/v1alpha1/**'
       - 'cluster-api-provider-provisioned/**'
       - 'cli/internal/bootstrap/controllerdeploy/manifests/*-values.yaml'
       - 'cli/internal/bootstrap/manifest/bootstrap-manifest.yaml'

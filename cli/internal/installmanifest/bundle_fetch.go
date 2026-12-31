@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package installmanifest fetches and verifies the bundles selected by a resolved install manifest.
+// Package installmanifest reads a pinned install manifest and fetches and verifies its bundles.
 package installmanifest
 
 import (
@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
 	"github.com/dsx-ai-factory/nvke/cli/internal/ocifile"
+	"github.com/dsx-ai-factory/nvke/cli/schemas/v1alpha1"
 )
 
 const (
@@ -39,25 +39,22 @@ const (
 	ManagementPlaneBundle BundleType = "management-plane"
 )
 
-// bundleTypes lists the bundle types in the order they are fetched.
-var bundleTypes = []BundleType{SeedBundle, ManagementPlaneBundle}
-
 // DeploymentTool names a deployment tool as an install manifest spells it.
 type DeploymentTool string
 
 // Helmfile deploys a bundle with the helmfile binary. It is the only supported deployment tool.
 const Helmfile DeploymentTool = "helmfile"
 
-// BundleDescriptor identifies a bundle by a pinned OCI manifest or by a local archive.
+// bundleDescriptor identifies a bundle by a pinned OCI manifest or by a local archive.
 // Exactly one of Repository and LocalArchive is set.
-type BundleDescriptor struct {
+type bundleDescriptor struct {
 	Repository     string // Registry and repository, without a tag or digest.
 	Digest         string // SHA-256 of the manifest, or of LocalArchive for a local file.
 	LocalArchive   string // Absolute path of an unsigned archive.
 	DeploymentTool DeploymentTool
 }
 
-func (d BundleDescriptor) isLocal() bool { return d.LocalArchive != "" }
+func (d bundleDescriptor) isLocal() bool { return d.LocalArchive != "" }
 
 // BundleFetcher downloads and verifies bundles. OpenRepository carries the caller's credentials
 // and transport policy for downloads only. Cosign checks signatures with its own registry client,
@@ -66,7 +63,17 @@ type BundleFetcher struct {
 	TempDir        string // Directory that holds the temporary files of the signature check. Empty uses the system temp directory.
 	OpenRepository func(string) (oras.ReadOnlyTarget, error)
 	Policy         SignerPolicy
+	// ManifestDir is the absolute directory of the install manifest file. A local bundle location is relative to it.
+	// It is empty for a manifest from a registry.
+	ManifestDir string
 }
+
+var (
+	// ErrSignerKeyRequired reports a bundle in a registry when the policy holds no Cosign public key.
+	ErrSignerKeyRequired = errors.New("a signed bundle requires the operator's Cosign public key")
+	// ErrUnsignedLocalBundle reports a local bundle when the policy does not allow one.
+	ErrUnsignedLocalBundle = errors.New("a local archive is unsigned and requires operator opt-in")
+)
 
 // SignerPolicy holds the Cosign public key and the exceptions the operator allows.
 type SignerPolicy struct {
@@ -82,27 +89,24 @@ type SignerPolicy struct {
 type FetchedBundle struct {
 	Archive        []byte
 	DeploymentTool DeploymentTool
+	Digest         string
 }
 
 // selectedBundle is one bundle on its way through FetchBundles.
 type selectedBundle struct {
 	bundleType BundleType
-	descriptor BundleDescriptor
+	descriptor bundleDescriptor
 	archive    []byte
 }
 
-// FetchBundles downloads every bundle in selected, verifies the signature of each registry bundle and leaves no files.
+// FetchBundles downloads every bundle of manifest, verifies the signature of each registry bundle and leaves no files.
 // diagnostics receives the output of Cosign and a warning for each unsigned bundle.
-func (f BundleFetcher) FetchBundles(
-	ctx context.Context,
-	selected map[BundleType]BundleDescriptor,
-	diagnostics io.Writer,
-) (map[BundleType]FetchedBundle, error) {
+func (f BundleFetcher) FetchBundles(ctx context.Context, manifest *v1alpha1.InstallManifest, diagnostics io.Writer) (map[BundleType]FetchedBundle, error) {
 	if diagnostics == nil {
 		return nil, errors.New("bundle fetch requires diagnostics")
 	}
-	// Reject every unusable descriptor before reading any bundle.
-	bundles, err := f.checkSelection(selected)
+	// Reject every unusable bundle before reading any bundle.
+	bundles, err := f.selectBundles(manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +126,7 @@ func (f BundleFetcher) FetchBundles(
 		} else if err := f.Policy.verifySignature(ctx, f.TempDir, d, diagnostics); err != nil {
 			return nil, fmt.Errorf("verify %s bundle %s: %w", b.bundleType, d.Digest, err)
 		}
-		fetched[b.bundleType] = FetchedBundle{Archive: b.archive, DeploymentTool: d.DeploymentTool}
+		fetched[b.bundleType] = FetchedBundle{Archive: b.archive, DeploymentTool: d.DeploymentTool, Digest: d.Digest}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -130,38 +134,54 @@ func (f BundleFetcher) FetchBundles(
 	return fetched, nil
 }
 
-// CheckDescriptors rejects a selection that FetchBundles cannot fetch. It reads no bundle.
-func (f BundleFetcher) CheckDescriptors(selected map[BundleType]BundleDescriptor) error {
-	_, err := f.checkSelection(selected)
+// CheckBundles rejects a manifest whose bundles FetchBundles cannot fetch. It reads no bundle.
+func (f BundleFetcher) CheckBundles(manifest *v1alpha1.InstallManifest) error {
+	_, err := f.selectBundles(manifest)
 	return err
 }
 
-// checkSelection checks every descriptor in selected and returns the bundles in fetch order.
-func (f BundleFetcher) checkSelection(selected map[BundleType]BundleDescriptor) ([]selectedBundle, error) {
-	if len(selected) == 0 {
-		return nil, errors.New("bundle fetch requires at least one selected bundle")
-	}
-	for _, bundleType := range slices.Sorted(maps.Keys(selected)) {
-		if !slices.Contains(bundleTypes, bundleType) {
-			return nil, fmt.Errorf("unknown bundle type %q, expected one of %q", bundleType, bundleTypes)
-		}
-	}
+// selectBundles resolves and checks every bundle of manifest and returns the bundles in fetch order.
+func (f BundleFetcher) selectBundles(manifest *v1alpha1.InstallManifest) ([]selectedBundle, error) {
 	var bundles []selectedBundle
-	for _, bundleType := range bundleTypes {
-		d, ok := selected[bundleType]
-		if !ok {
+	for _, selected := range []struct {
+		bundleType BundleType
+		bundle     *v1alpha1.Bundle
+	}{
+		{SeedBundle, &manifest.Spec.SeedBundle},
+		{ManagementPlaneBundle, manifest.Spec.ManagementPlaneBundle},
+	} {
+		if selected.bundle == nil {
 			continue
 		}
-		if err := f.checkDescriptor(d); err != nil {
-			return nil, fmt.Errorf("%s bundle %s: %w", bundleType, d.Digest, err)
+		d, err := f.resolveLocation(*selected.bundle)
+		if err == nil {
+			err = f.checkDescriptor(d)
 		}
-		bundles = append(bundles, selectedBundle{bundleType: bundleType, descriptor: d})
+		if err != nil {
+			return nil, fmt.Errorf("%s bundle %s: %w", selected.bundleType, selected.bundle.Digest, err)
+		}
+		bundles = append(bundles, selectedBundle{bundleType: selected.bundleType, descriptor: d})
 	}
 	return bundles, nil
 }
 
+// resolveLocation reads the location of bundle, which the install manifest schema has checked.
+func (f BundleFetcher) resolveLocation(bundle v1alpha1.Bundle) (bundleDescriptor, error) {
+	d := bundleDescriptor{Digest: bundle.Digest, DeploymentTool: DeploymentTool(bundle.DeploymentTool)}
+	repository, inRegistry := strings.CutPrefix(bundle.Location, registryScheme)
+	switch {
+	case inRegistry:
+		d.Repository = repository
+	case f.ManifestDir == "":
+		return bundleDescriptor{}, fmt.Errorf("location %s: an install manifest from a registry requires %s bundle locations", bundle.Location, registryScheme)
+	default:
+		d.LocalArchive = filepath.Join(f.ManifestDir, filepath.FromSlash(strings.TrimPrefix(bundle.Location, fileScheme)))
+	}
+	return d, nil
+}
+
 // checkDescriptor rejects a descriptor that cannot be fetched. It reads nothing.
-func (f BundleFetcher) checkDescriptor(d BundleDescriptor) error {
+func (f BundleFetcher) checkDescriptor(d bundleDescriptor) error {
 	if d.DeploymentTool != Helmfile {
 		return fmt.Errorf("unsupported deployment tool %q, expected %q", d.DeploymentTool, Helmfile)
 	}
@@ -172,19 +192,12 @@ func (f BundleFetcher) checkDescriptor(d BundleDescriptor) error {
 	if pin.Algorithm() != digest.SHA256 {
 		return fmt.Errorf("expected a pinned SHA-256 digest, got %s", pin.Algorithm())
 	}
-	// Exactly one source is set.
-	switch {
-	case d.Repository == "" && d.LocalArchive == "":
-		return errors.New("expected a repository or a local archive, got neither")
-	case d.Repository != "" && d.LocalArchive != "":
-		return errors.New("expected a repository or a local archive, got both")
-	}
 	if d.isLocal() {
 		if !filepath.IsAbs(d.LocalArchive) {
 			return fmt.Errorf("local archive path %q must be absolute", d.LocalArchive)
 		}
 		if !f.Policy.AllowUnsignedLocal {
-			return errors.New("a local archive is unsigned and requires operator opt-in")
+			return ErrUnsignedLocalBundle
 		}
 		return nil
 	}
@@ -204,7 +217,7 @@ func (f BundleFetcher) checkDescriptor(d BundleDescriptor) error {
 		return fmt.Errorf("registry host %q must contain a dot or a port", ref.Registry)
 	}
 	if f.Policy.PublicKey == "" {
-		return errors.New("a signed bundle requires the operator's Cosign public key")
+		return ErrSignerKeyRequired
 	}
 	if f.OpenRepository == nil {
 		return errors.New("a signed bundle requires a repository opener")
@@ -212,7 +225,7 @@ func (f BundleFetcher) checkDescriptor(d BundleDescriptor) error {
 	return nil
 }
 
-func (f BundleFetcher) download(ctx context.Context, d BundleDescriptor) ([]byte, error) {
+func (f BundleFetcher) download(ctx context.Context, d bundleDescriptor) ([]byte, error) {
 	if d.isLocal() {
 		return readLocalArchive(ctx, d.LocalArchive, digest.Digest(d.Digest))
 	}
@@ -263,7 +276,7 @@ const trustedRootFile = "key-trusted-root.json"
 const emptyTrustedRoot = `{"mediaType":"application/vnd.dev.sigstore.trustedroot+json;version=0.1","tlogs":[],"certificateAuthorities":[],"ctlogs":[],"timestampAuthorities":[]}`
 
 // verifySignature runs cosign verify for the pinned manifest. It removes the files it writes under tempDir.
-func (p SignerPolicy) verifySignature(ctx context.Context, tempDir string, d BundleDescriptor, diagnostics io.Writer) (err error) {
+func (p SignerPolicy) verifySignature(ctx context.Context, tempDir string, d bundleDescriptor, diagnostics io.Writer) (err error) {
 	cmd := extcmd.New(extcmd.CosignProgram, "verify", "--key", p.PublicKey)
 	if p.OfflineKey {
 		// An empty trusted root keeps Cosign from initializing the public Sigstore trust store.

@@ -6,12 +6,14 @@ package nvkectl
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +25,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -58,6 +61,7 @@ import (
 	"github.com/dsx-ai-factory/nvke/cli/internal/helmfile/helmfiletest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/nvkedeploy/nvkedeploytest"
 	"github.com/dsx-ai-factory/nvke/cli/internal/telemetry"
+	"github.com/dsx-ai-factory/nvke/cli/schemas/v1alpha1"
 	api "github.com/dsx-ai-factory/nvke/controller/api"
 )
 
@@ -443,6 +447,20 @@ func TestRunBootstrapSiteDryRunValid(t *testing.T) {
 	if err := runBootstrapSite(context.Background(), io.Discard, &bootstrapSiteOptions{siteSpec: path, dryRun: true}); err != nil {
 		t.Fatalf("dry-run of valid site spec returned error: %v", err)
 	}
+}
+
+// A pipe yields its bytes once, so the dry run reads a site spec pipe a single time.
+func TestRunBootstrapSiteDryRunReadsASiteSpecPipeOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sitespec.yaml")
+	require.NoError(t, syscall.Mkfifo(path, 0o600))
+	written := make(chan error, 1)
+	go func() { written <- os.WriteFile(path, []byte(validSiteSpec), 0o600) }()
+
+	var out bytes.Buffer
+	err := runBootstrapSite(t.Context(), &out, &bootstrapSiteOptions{siteSpec: path, dryRun: true})
+	require.NoError(t, err)
+	require.NoError(t, <-written)
+	require.Contains(t, out.String(), "Dry run: site spec is valid.")
 }
 
 // TestRunBootstrapSiteInvalidFailsFast confirms an invalid site spec errors
@@ -2890,29 +2908,19 @@ func pushBundleOf(t *testing.T, members []helmfiletest.TarMember) (*memory.Store
 
 func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 	const repository = seedBundleRepository
-	setBootstrapEnv(t)
 	store, pin := pushSeedBundle(t)
 
 	tests := []struct {
-		name            string
-		seed            string
-		signerKey       string
-		cosignExit      string
-		dryRun          bool
-		want            string
-		managementPlane string
+		name       string
+		seed       string
+		signerKey  string
+		cosignExit string
+		dryRun     bool
+		want       string
 	}{
 		{name: "rejected signature", seed: repository + "@" + pin, signerKey: "operator.pub", cosignExit: "1", want: "verify signature"},
-		{name: "bundle without a digest", seed: repository, signerKey: "operator.pub", want: "NVKECTL_SEED_BUNDLE must be"},
-		{name: "bundle without a digest in a dry run", seed: repository, signerKey: "operator.pub", dryRun: true, want: "NVKECTL_SEED_BUNDLE must be"},
-		{name: "digest that is not SHA-256 in a dry run", seed: repository + "@sha1:abc", signerKey: "operator.pub", dryRun: true, want: "expected a pinned SHA-256 digest"},
-		{name: "tag in a dry run", seed: repository + ":latest@" + pin, signerKey: "operator.pub", dryRun: true, want: "without a tag or digest"},
 		{name: "registry host without a dot in a dry run", seed: "registry/nvke/seed@" + pin, signerKey: "operator.pub", dryRun: true, want: "must contain a dot or a port"},
-		{name: "no signer key", seed: repository + "@" + pin, want: "NVKECTL_BUNDLE_SIGNER_KEY must name"},
-		{
-			name: "management-plane bundle without a seed bundle in a dry run", signerKey: "operator.pub", dryRun: true,
-			want: "NVKECTL_SEED_BUNDLE must be set", managementPlane: repository + "@" + pin,
-		},
+		{name: "no signer key", seed: repository + "@" + pin, want: "a signed bundle requires the operator's Cosign public key"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2920,12 +2928,11 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(cosign, "cosign"), []byte("#!/bin/sh\nexit \"$COSIGN_EXIT\"\n"), 0o700))
 			t.Setenv("PATH", cosign)
 			t.Setenv("COSIGN_EXIT", tt.cosignExit)
-			t.Setenv("NVKECTL_SEED_BUNDLE", tt.seed)
-			t.Setenv("NVKECTL_MANAGEMENT_PLANE_BUNDLE", tt.managementPlane)
+			t.Setenv("NVKECTL_ENABLE_INSTALL_MANIFEST", "1")
 			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", tt.signerKey)
 			kind := &recordingRunner{next: fakeBootstrapRunner{}}
 			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
-				siteSpec:        writeSiteSpec(t, validSiteSpec),
+				siteSpec:        writeManagementPlane(t, bundlesInRegistry(tt.seed, "")),
 				dryRun:          tt.dryRun,
 				bootstrapRunner: kind,
 				lookPath:        runtimeOnPath,
@@ -2952,16 +2959,17 @@ func TestRunBootstrapSiteRequiresCAPNICoInTheSeedBundleOfANICoSite(t *testing.T)
 		{"bundle with CAPNICo", withCAPNICo, "from an earlier run is still running", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			setBootstrapEnv(t)
 			store, pin := pushBundleOf(t, tt.members)
 			cosign := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(cosign, "cosign"), []byte("#!/bin/sh\nexit 0\n"), 0o700))
 			t.Setenv("PATH", cosign)
-			t.Setenv("NVKECTL_SEED_BUNDLE", seedBundleRepository+"@"+pin)
+			t.Setenv("NVKECTL_ENABLE_INSTALL_MANIFEST", "1")
 			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
+			// nicoSiteSpecFile writes the release manifests and sets the NICo token and the node login.
+			releases := filepath.Join(filepath.Dir(nicoSiteSpecFile(t)), "bootstrap-releases")
 			kind := &recordingRunner{next: leftoverKindRunner{}}
 			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
-				siteSpec:            nicoSiteSpecFile(t),
+				siteSpec:            writeManagementPlane(t, bundlesInRegistry(seedBundleRepository+"@"+pin, ""), nodesFromNICo(releases)),
 				bootstrapRunner:     kind,
 				cweRunner:           fakeCWERunner{},
 				bootstrapKubeClient: newBootstrapSecrets(t).client,
@@ -2991,22 +2999,21 @@ func TestRunBootstrapSiteUnpacksBundlesBeforeKind(t *testing.T) {
 		{"management-plane bundle", valid, rejected, "unpack management-plane bundle sha256:"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			setBootstrapEnv(t)
 			seed, seedPin := pushBundleOf(t, tt.seed)
 			managementPlane, managementPlanePin := pushBundleOf(t, tt.managementPlane)
 			registry := map[string]*memory.Store{seedBundleRepository: seed, managementPlaneRepository: managementPlane}
 			cosign := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(cosign, "cosign"), []byte("#!/bin/sh\nexit 0\n"), 0o700))
 			t.Setenv("PATH", cosign)
-			t.Setenv("NVKECTL_SEED_BUNDLE", seedBundleRepository+"@"+seedPin)
-			t.Setenv("NVKECTL_MANAGEMENT_PLANE_BUNDLE", managementPlaneRepository+"@"+managementPlanePin)
+			t.Setenv("NVKECTL_ENABLE_INSTALL_MANIFEST", "1")
 			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
 			bundles := t.TempDir()
 			t.Setenv("TMPDIR", bundles)
 
 			kind := &recordingRunner{next: fakeBootstrapRunner{}}
 			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
-				siteSpec:        writeSiteSpec(t, validSiteSpec),
+				siteSpec: writeManagementPlane(t,
+					bundlesInRegistry(seedBundleRepository+"@"+seedPin, managementPlaneRepository+"@"+managementPlanePin)),
 				bootstrapRunner: kind,
 				lookPath:        runtimeOnPath,
 				openRepository:  func(repository string) (oras.ReadOnlyTarget, error) { return registry[repository], nil },
@@ -3021,6 +3028,24 @@ func TestRunBootstrapSiteUnpacksBundlesBeforeKind(t *testing.T) {
 	}
 }
 
+func TestRequireBundleToolsRequiresCosignOnlyForABundleInARegistry(t *testing.T) {
+	withoutCosign := func(name string) (string, error) {
+		if name == "cosign" {
+			return "", exec.ErrNotFound
+		}
+		return runtimeOnPath(name)
+	}
+	local := v1alpha1.Bundle{Location: "file:./seed.tar.gz"}
+	inRegistry := v1alpha1.Bundle{Location: "oci://registry.example.com/nvke/site"}
+
+	manifest := &v1alpha1.InstallManifest{}
+	manifest.Spec.SeedBundle = local
+	require.NoError(t, requireBundleTools(withoutCosign, manifest))
+
+	manifest.Spec.ManagementPlaneBundle = &inRegistry
+	require.ErrorContains(t, requireBundleTools(withoutCosign, manifest), "cosign is required to verify the bundle signatures")
+}
+
 func TestRunBootstrapSiteChecksTheHostBeforeFetchingBundles(t *testing.T) {
 	_, pin := pushSeedBundle(t)
 	for _, tt := range []struct{ name, missingTool, want string }{
@@ -3029,12 +3054,11 @@ func TestRunBootstrapSiteChecksTheHostBeforeFetchingBundles(t *testing.T) {
 		{"no helmfile", "helmfile", "helmfile is required to deploy the seed bundle"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			setBootstrapEnv(t)
-			t.Setenv("NVKECTL_SEED_BUNDLE", seedBundleRepository+"@"+pin)
+			t.Setenv("NVKECTL_ENABLE_INSTALL_MANIFEST", "1")
 			t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
 			kind := &recordingRunner{next: fakeBootstrapRunner{}}
 			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
-				siteSpec:        writeSiteSpec(t, validSiteSpec),
+				siteSpec:        writeManagementPlane(t, bundlesInRegistry(seedBundleRepository+"@"+pin, "")),
 				bootstrapRunner: kind,
 				lookPath: func(name string) (string, error) {
 					if name == tt.missingTool {
@@ -3064,7 +3088,6 @@ func (r seedKindRunner) Run(ctx context.Context, env map[string]string, name str
 }
 
 func TestRunBootstrapSiteDeploysTheSeedBundle(t *testing.T) {
-	setBootstrapEnv(t)
 	startFakeCWEAPI(t, true)
 	store, pin := pushSeedBundle(t)
 	tools := t.TempDir()
@@ -3073,7 +3096,7 @@ func TestRunBootstrapSiteDeploysTheSeedBundle(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(tools, "helmfile"), []byte("#!/bin/sh\necho \"$*\" >> \"$SYNCS\"\n"), 0o700))
 	t.Setenv("PATH", tools)
 	t.Setenv("SYNCS", syncs)
-	t.Setenv("NVKECTL_SEED_BUNDLE", seedBundleRepository+"@"+pin)
+	t.Setenv("NVKECTL_ENABLE_INSTALL_MANIFEST", "1")
 	t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
 	bundles := t.TempDir()
 	t.Setenv("TMPDIR", bundles)
@@ -3082,7 +3105,7 @@ func TestRunBootstrapSiteDeploysTheSeedBundle(t *testing.T) {
 	cwe := &recordingCWERunner{next: fakeCWERunner{}}
 	kubeconfigOut := filepath.Join(t.TempDir(), "nvke-site.kubeconfig")
 	err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
-		siteSpec:            writeSiteSpec(t, validSiteSpec),
+		siteSpec:            writeManagementPlane(t, bundlesInRegistry(seedBundleRepository+"@"+pin, "")),
 		bootstrapRunner:     kind,
 		cweRunner:           cwe,
 		bootstrapKubeClient: newBootstrapSecrets(t).client,
@@ -3107,4 +3130,235 @@ func TestRunBootstrapSiteDeploysTheSeedBundle(t *testing.T) {
 	left, err := filepath.Glob(filepath.Join(bundles, "nvke-bundle-*"))
 	require.NoError(t, err)
 	require.Empty(t, left, "the unpacked bundles are removed")
+}
+
+// writeManagementPlane writes a local seed bundle, an install manifest that names it,
+// and a management plane document that pins the manifest. It returns the path of the document.
+// Each change edits the install manifest or the document before it is written and pinned.
+func writeManagementPlane(t *testing.T, changes ...func(manifest, plane *string)) string {
+	t.Helper()
+	dir := t.TempDir()
+	archive := helmfiletest.BundleArchive(t, helmfiletest.BundleMembers("chart")...)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "seed.tar.gz"), archive, 0o600))
+	manifest := fmt.Sprintf(`apiVersion: nvke.nvidia.com/v1alpha1
+kind: InstallManifest
+metadata:
+  name: nvke
+spec:
+  bootstrapInfraProvider: provisioned
+  seedBundle:
+    deploymentTool: helmfile
+    location: file:./seed.tar.gz
+    digest: sha256:%x
+`, sha256.Sum256(archive))
+	plane := `apiVersion: nvke.nvidia.com/v1alpha1
+kind: ManagementPlane
+metadata:
+  name: nvke-site
+spec:
+  cluster:
+    nodes:
+      - name: node1
+        ip: 10.0.0.1
+    k8sVersion: 1.32.0
+    podCidr: 10.100.0.0/16
+    serviceCidr: 10.200.0.0/16
+`
+	for _, change := range changes {
+		change(&manifest, &plane)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "install-manifest.yaml"), []byte(manifest), 0o600))
+	plane += fmt.Sprintf("  installManifestRef: file:./install-manifest.yaml@sha256:%x\n", sha256.Sum256([]byte(manifest)))
+	path := filepath.Join(dir, "management-plane.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(plane), 0o600))
+	return path
+}
+
+// bundlesInRegistry returns a change that makes the install manifest name bundles in a registry.
+// Each bundle is <repository>@<digest>. An empty managementPlane leaves that bundle out of the manifest.
+func bundlesInRegistry(seed, managementPlane string) func(manifest, plane *string) {
+	return func(manifest, _ *string) {
+		*manifest, _, _ = strings.Cut(*manifest, "  seedBundle:\n")
+		for _, bundle := range [][2]string{{"seedBundle", seed}, {"managementPlaneBundle", managementPlane}} {
+			if repository, pin, _ := strings.Cut(bundle[1], "@"); repository != "" {
+				*manifest += fmt.Sprintf("  %s:\n    deploymentTool: helmfile\n    location: oci://%s\n    digest: %s\n", bundle[0], repository, pin)
+			}
+		}
+	}
+}
+
+// nodesFromNICo returns a change that makes NICo allocate the node of the management plane.
+// releases is the path of the release manifests.
+func nodesFromNICo(releases string) func(manifest, plane *string) {
+	return func(manifest, plane *string) {
+		*manifest = strings.Replace(*manifest, "bootstrapInfraProvider: provisioned", "bootstrapInfraProvider: nico", 1)
+		*plane = strings.Replace(*plane, "    nodes:\n      - name: node1\n        ip: 10.0.0.1\n", "", 1) + `  infra:
+    nico:
+      orgID: example-org
+      releases: ` + releases + `
+      remote:
+        endpoint: https://nico.example
+        siteID: 00000000-0000-0000-0000-000000000001
+        vpcID: 00000000-0000-0000-0000-000000000002
+      controlPlane:
+        count: 1
+        instanceTypePreference: [00000000-0000-0000-0000-000000000003]
+        vpcPrefixIDs: [00000000-0000-0000-0000-000000000004]
+        sshKeyGroupIDs: [00000000-0000-0000-0000-000000000005]
+        release: example-ubuntu-24.04-amd64
+  spire:
+    externalAddress: 192.0.2.10
+`
+	}
+}
+
+func TestRunBootstrapSiteFetchesTheBundlesOfAManagementPlaneDocument(t *testing.T) {
+	t.Setenv("NVKECTL_ENABLE_INSTALL_MANIFEST", "1")
+	t.Setenv("NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE", "1")
+	path := writeManagementPlane(t)
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(path), "seed.tar.gz"), []byte("another archive"), 0o600))
+	kind := &recordingRunner{next: fakeBootstrapRunner{}}
+	err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{siteSpec: path, bootstrapRunner: kind, lookPath: runtimeOnPath})
+	require.ErrorContains(t, err, "local bundle digest is")
+	require.Empty(t, kind.calls, "Kind ran before the bundles were fetched")
+}
+
+func TestRunBootstrapSiteRejectsAManagementPlaneDocument(t *testing.T) {
+	inPlane := func(old, replacement string) func(manifest, plane *string) {
+		return func(_, plane *string) { *plane = strings.Replace(*plane, old, replacement, 1) }
+	}
+	enabled := map[string]string{"NVKECTL_ENABLE_INSTALL_MANIFEST": "1", "NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE": "1"}
+	with := func(name, value string) map[string]string {
+		env := maps.Clone(enabled)
+		env[name] = value
+		return env
+	}
+	for _, tt := range []struct {
+		name   string
+		env    map[string]string
+		change func(manifest, plane *string)
+		want   string
+	}{
+		{name: "the feature is off", env: with("NVKECTL_ENABLE_INSTALL_MANIFEST", ""), want: "set NVKECTL_ENABLE_INSTALL_MANIFEST=1 to enable it"},
+		{
+			name:   "a field that the schema does not have",
+			change: inPlane("    podCidr:", "    controlPlaneVIP: 10.0.0.100\n    podCidr:"), want: "additional properties 'controlPlaneVIP' not allowed",
+		},
+		{
+			name:   "a field value that the site spec checks reject",
+			change: inPlane("podCidr: 10.100.0.0/16", "podCidr: 10.200.0.0/16"), want: "cluster.podCidr",
+		},
+		{
+			name: "a local bundle without the opt-in", env: with("NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE", ""),
+			want: "a local archive is unsigned and requires operator opt-in: set NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE=1",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			env := tt.env
+			if env == nil {
+				env = enabled
+			}
+			for name, value := range env {
+				t.Setenv(name, value)
+			}
+			var changes []func(manifest, plane *string)
+			if tt.change != nil {
+				changes = append(changes, tt.change)
+			}
+			err := runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{siteSpec: writeManagementPlane(t, changes...), dryRun: true})
+			require.ErrorContains(t, err, tt.want)
+		})
+	}
+}
+
+func TestRunBootstrapSiteRejectsAnImageOverrideWithAManagementPlaneDocument(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		env  [2]string
+		opts bootstrapSiteOptions
+		want string
+	}{
+		{name: "controller image flag", opts: bootstrapSiteOptions{controllerImage: "registry.example/nvke-controller:edge"}, want: "--nvke-controller-image cannot be set"},
+		{name: "provider image flag", opts: bootstrapSiteOptions{provisionedProviderImage: "registry.example/provisioned:edge"}, want: "--provisioned-provider-image cannot be set"},
+		{name: "controller image variable", env: [2]string{"NVKECTL_NVKE_CONTROLLER_IMAGE", "registry.example/nvke-controller:edge"}, want: "NVKECTL_NVKE_CONTROLLER_IMAGE cannot be set"},
+		{name: "provider image variable", env: [2]string{"NVKECTL_CAPI_PROVISIONED_IMAGE", "registry.example/provisioned:edge"}, want: "NVKECTL_CAPI_PROVISIONED_IMAGE cannot be set"},
+		{name: "release flag", opts: bootstrapSiteOptions{release: "release.json"}, want: "--release cannot be set"},
+		{name: "provider image variable under its previous name", env: [2]string{"NKECTL_CAPI_PROVISIONED_IMAGE", "registry.example/provisioned:edge"}, want: "NKECTL_CAPI_PROVISIONED_IMAGE cannot be set"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("NVKECTL_ENABLE_INSTALL_MANIFEST", "1")
+			t.Setenv("NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE", "1")
+			if tt.env[0] != "" {
+				t.Setenv(tt.env[0], tt.env[1])
+			}
+			opts := tt.opts
+			opts.siteSpec, opts.dryRun = writeManagementPlane(t), true
+			err := runBootstrapSite(t.Context(), io.Discard, &opts)
+			require.ErrorContains(t, err, tt.want)
+			require.ErrorContains(t, err, "the bundles of its install manifest select the images")
+		})
+	}
+}
+
+func TestRunBootstrapSiteDryRunAcceptsAManagementPlaneDocument(t *testing.T) {
+	t.Setenv("NVKECTL_ENABLE_INSTALL_MANIFEST", "1")
+	t.Setenv("NVKECTL_ALLOW_UNSIGNED_LOCAL_BUNDLE", "1")
+	var out bytes.Buffer
+	err := runBootstrapSite(t.Context(), &out, &bootstrapSiteOptions{siteSpec: writeManagementPlane(t), dryRun: true})
+	require.NoError(t, err)
+	require.Contains(t, out.String(), "Dry run: management plane is valid.")
+}
+
+func TestRunBootstrapSiteDryRunReadsTheInstallManifestFromARegistry(t *testing.T) {
+	t.Setenv("NVKECTL_ENABLE_INSTALL_MANIFEST", "1")
+	t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "operator.pub")
+	store := memory.New()
+	manifest := `apiVersion: nvke.nvidia.com/v1alpha1
+kind: InstallManifest
+metadata:
+  name: nvke
+spec:
+  bootstrapInfraProvider: provisioned
+  seedBundle:
+    deploymentTool: helmfile
+    location: oci://registry.example.com/nvke/seed
+    digest: sha256:` + strings.Repeat("a", 64) + "\n"
+	layer, err := oras.PushBytes(t.Context(), store, "application/yaml", []byte(manifest))
+	require.NoError(t, err)
+	artifact, err := oras.PackManifest(t.Context(), store, oras.PackManifestVersion1_1, "application/vnd.example.install-manifest",
+		oras.PackManifestOptions{Layers: []ocispec.Descriptor{layer}})
+	require.NoError(t, err)
+	require.NoError(t, store.Tag(t.Context(), artifact, artifact.Digest.String()))
+
+	plane := fmt.Sprintf(`apiVersion: nvke.nvidia.com/v1alpha1
+kind: ManagementPlane
+metadata:
+  name: nvke-site
+spec:
+  cluster:
+    nodes:
+      - name: node1
+        ip: 10.0.0.1
+    k8sVersion: 1.32.0
+    podCidr: 10.100.0.0/16
+    serviceCidr: 10.200.0.0/16
+  installManifestRef: oci://registry.example.com/nvke/install-manifest@%s
+`, artifact.Digest)
+	path := filepath.Join(t.TempDir(), "management-plane.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(plane), 0o600))
+	var opened []string
+	run := func() error {
+		return runBootstrapSite(t.Context(), io.Discard, &bootstrapSiteOptions{
+			siteSpec: path, dryRun: true,
+			openRepository: func(repository string) (oras.ReadOnlyTarget, error) {
+				opened = append(opened, repository)
+				return store, nil
+			},
+		})
+	}
+	require.NoError(t, run())
+	require.Equal(t, []string{"registry.example.com/nvke/install-manifest"}, opened, "a dry run reads the manifest and no bundle")
+
+	t.Setenv("NVKECTL_BUNDLE_SIGNER_KEY", "")
+	require.ErrorContains(t, run(), "a signed bundle requires the operator's Cosign public key: set NVKECTL_BUNDLE_SIGNER_KEY")
 }

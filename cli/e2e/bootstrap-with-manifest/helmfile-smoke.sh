@@ -74,10 +74,24 @@ publish() {
 }
 publish seed "$tmp/producer"
 seed_digest=$digest
+# The test reads the seed bundle from this install manifest.
+mkdir "$tmp/release"
+cat >"$tmp/release/install-manifest.yaml" <<EOF
+apiVersion: nvke.nvidia.com/v1alpha1
+kind: InstallManifest
+metadata:
+  name: helmfile-smoke
+spec:
+  bootstrapInfraProvider: provisioned
+  seedBundle:
+    deploymentTool: helmfile
+    location: oci://$host/nvke/seed
+    digest: $seed_digest
+EOF
 # The test keeps its state under $tmp, so the cleanup removes it after a timeout too.
 mkdir "$tmp/consumer" "$tmp/state"
 go -C "$repo_root/cli" test -tags helmfile_e2e -c -o "$tmp/nvkedeploy.test" ./internal/nvkedeploy
 TMPDIR="$tmp/state" "$tmp/nvkedeploy.test" -test.v -test.run '^TestRegistryToKind$' -test.timeout 45m \
-  -registry "$host" -seed-digest "$seed_digest" -signer "$tmp/signer.pub" -wrong-signer "$tmp/other.pub" \
+  -registry "$host" -install-manifest "$tmp/release/install-manifest.yaml" -signer "$tmp/signer.pub" -wrong-signer "$tmp/other.pub" \
   -temp-dir "$tmp/consumer" -cluster "$cluster" -provider-image "$1" -controller-image "$2" \
   -check "$script_dir/check-nvke-stack.sh"
