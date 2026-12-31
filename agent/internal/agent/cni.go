@@ -897,7 +897,8 @@ func (s *NodeAgentServer) installCNI(ctx context.Context, req *pb.InstallCNIRequ
 		return errors.New("invalid charts package spec")
 	}
 
-	if req.GetCniVariant() == pb.CniVariant_CNI_VARIANT_OVN {
+	// An isolated control-plane host only applies the chart; it stays out of the OVN dataplane and has no OVS.
+	if req.GetCniVariant() == pb.CniVariant_CNI_VARIANT_OVN && !req.GetIsolated() {
 		if err := checkHostOpenVSwitchReady(s.Runner); err != nil {
 			slog.ErrorContext(ctx, "OVS readiness check failed", "error", err)
 			return err
