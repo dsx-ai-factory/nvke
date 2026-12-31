@@ -1,11 +1,19 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# Sends one qualification event to Slack through release/cmd/notify, and keeps
-# the Slack thread the run's messages belong to.
+# Sends one event to Slack through release/cmd/notify, and keeps the Slack
+# thread the run's messages belong to.
 #
-# The caller must already have checked out the repository and set up Go. The
-# caller also passes the bot token, because a composite action cannot read
+# THE TOOL COMES WITH THE ACTION. It is built from the release/ module of the
+# commit this action was fetched at, so a repository that calls it by a pinned
+# commit gets the tool of that commit and needs no checkout of this repository
+# and no Go of its own. In this repository, `uses: ./.github/actions/notify`
+# builds the tool of the checked-out commit.
+#
+# WHAT IS SENT is the caller's: its own config file (input `config`) names the
+# channels, the events and the words. Nothing here is specific to a repository.
+#
+# The caller passes the bot token, because a composite action cannot read
 # `secrets`. The token reaches the one step that posts and nothing else.
 #
 # THREADS. The first message of a run starts a Slack thread, and its timestamp is
@@ -33,6 +41,25 @@ inputs:
     description: The Slack bot token. Empty sends nothing.
     required: false
     default: ""
+  config:
+    description: >-
+      The notify config, relative to the caller's workspace. It says who is told
+      about which events and with what words.
+    required: false
+    default: release/notify.yml
+  setup-go:
+    description: >-
+      Install the Go version of release/go.mod first. That Go stays on the PATH
+      for the rest of the job, so a caller that already has the Go it wants
+      turns this off and keeps it.
+    required: false
+    default: "true"
+  dry-run:
+    description: >-
+      Print what would be sent, and send and save nothing. Needs no token, so a
+      repository can check its config before it has a bot.
+    required: false
+    default: "false"
   open-thread:
     description: >-
       Whether this call may start the run's thread. Exactly one job should, and
@@ -56,16 +83,41 @@ runs:
     # that attempt's lanes reply in it. The opener never restores, since it
     # would only ever fail to find anything.
     - name: Restore the thread
-      if: inputs.open-thread != 'true' && inputs.restore-state == 'true' && inputs.token != ''
+      if: inputs.open-thread != 'true' && inputs.restore-state == 'true' && inputs.token != '' && inputs.dry-run != 'true'
       continue-on-error: true
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
       with:
         name: notify-state-${{ github.run_id }}
         path: ${{ runner.temp }}/notify-state
 
+    - name: Set up Go
+      id: go
+      if: inputs.setup-go == 'true' && (inputs.token != '' || inputs.dry-run == 'true')
+      continue-on-error: true
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        # The module's own Go version, from the commit this action was fetched
+        # at, so the caller's toolchain does not matter.
+        go-version-file: ${{ github.action_path }}/../../../release/go.mod
+        cache: false
+
+    # The module alone, with no workspace: release/ depends on nothing else in
+    # this repository, and a caller's own go.work must not reach into it.
+    - name: Build the notify tool
+      id: build
+      if: steps.go.outcome != 'failure' && (inputs.token != '' || inputs.dry-run == 'true')
+      continue-on-error: true
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        GOWORK: "off"
+      run: |
+        set -Eeuo pipefail
+        go -C "${ACTION_PATH}/../../../release" build -o "${RUNNER_TEMP}/notify" ./cmd/notify
+
     - name: Send the notification
       id: trigger
-      if: inputs.token != ''
+      if: steps.build.outcome == 'success'
       continue-on-error: true
       shell: bash
       env:
@@ -73,17 +125,20 @@ runs:
         EVENT: ${{ inputs.event }}
         NOTIFY_DATA: ${{ inputs.data }}
         OPEN_THREAD: ${{ inputs.open-thread }}
+        NOTIFY_CONFIG: ${{ inputs.config }}
+        DRY_RUN: ${{ inputs.dry-run }}
         STATE_DIR: ${{ runner.temp }}/notify-state
       run: |
         set -Eeuo pipefail
-        args=(trigger "${EVENT}" --state-dir "${STATE_DIR}")
+        args=(trigger "${EVENT}" --config "${NOTIFY_CONFIG}" --state-dir "${STATE_DIR}")
+        [ "${DRY_RUN}" != "true" ] || args+=(--dry-run)
         # Only the opener may start a thread.
         [ "${OPEN_THREAD}" = "true" ] || args+=(--reply-only)
         while IFS= read -r line; do
           [ -n "${line}" ] || continue
           args+=(--data "${line}")
         done <<< "${NOTIFY_DATA}"
-        go run ./release/cmd/notify "${args[@]}"
+        "${RUNNER_TEMP}/notify" "${args[@]}"
 
     - name: Save the thread
       if: inputs.open-thread == 'true' && steps.trigger.outputs.state-created == 'true'
