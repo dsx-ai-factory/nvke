@@ -84,6 +84,16 @@ rules:
       - get
       - list
       - watch
+  # The NVKEControlPlane reconciler owns each Machine and infrastructure Machine
+  # by the NVKEControlPlane with blockOwnerDeletion, which
+  # OwnerReferencesPermissionEnforcement accepts only with `update` on the
+  # owner's finalizers subresource. See clusters/finalizers above.
+  - apiGroups:
+      - controlplane.cluster.x-k8s.io
+    resources:
+      - nvkecontrolplanes/finalizers
+    verbs:
+      - update
   - apiGroups:
       - apiextensions.k8s.io
     resources:
