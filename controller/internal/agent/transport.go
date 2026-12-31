@@ -148,13 +148,26 @@ func (t *Transport) dialHost(ctx context.Context, node db.Node) (string, error) 
 }
 
 // Dial opens a connection to the node's agent and returns it with the cleanup
-// the caller must invoke.
+// the caller must invoke. A failed call on the connection, and a failure to set
+// it up, is a *ProbeError carrying its cause.
 func (t *Transport) Dial(ctx context.Context, node db.Node) (*grpc.ClientConn, func(), error) {
 	host, err := t.dialHost(ctx, node)
-	if err != nil {
-		return nil, nil, err
+	if errors.Is(err, ErrNoAddress) {
+		return nil, nil, &ProbeError{Cause: ProbeCauseNoAddress, Err: err}
 	}
-	endpoint := net.JoinHostPort(host, t.cfg.NodeAgent.Port)
+	if err != nil {
+		// Reading the node's Machine failed, which says nothing about its credentials.
+		return nil, nil, &ProbeError{Cause: ProbeCauseUnknown, Err: err}
+	}
+	conn, cleanup, err := t.dial(ctx, node, net.JoinHostPort(host, t.cfg.NodeAgent.Port))
+	if err != nil {
+		return nil, nil, transportSetupError(err)
+	}
+	return conn, cleanup, nil
+}
+
+func (t *Transport) dial(ctx context.Context, node db.Node, endpoint string) (*grpc.ClientConn, func(), error) {
+	recorder := &connRecorder{}
 
 	var closeFuncs []func() error
 	cleanup := func() {
@@ -221,8 +234,7 @@ func (t *Transport) Dial(ctx context.Context, node db.Node) (*grpc.ClientConn, f
 
 	conn, err := grpc.NewClient(
 		endpoint,
-		grpc.WithTransportCredentials(transportCredentials),
-		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
+		append(recorder.dialOptions(transportCredentials), grpc.WithStatsHandler(otelgrpc.NewClientHandler()))...,
 	)
 	if err != nil {
 		cleanup()
