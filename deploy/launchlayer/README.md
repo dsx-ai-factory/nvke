@@ -26,7 +26,7 @@ Start from [`examples/stack-config-launchlayer.json`](../examples/stack-config-l
 
 `NVKECTL_NICO_TOKEN` is not read. The node login and database password variables are, as for `deploy/nico`.
 
-Without `--release`, set `images.profiles`: the controller enables a profiles image and nothing else names it, so the render stops without it. See [Images](#images) for the controller image.
+See [Images](#images) for the controller image and registry access requirements.
 
 ## What the site supplies
 
@@ -39,7 +39,7 @@ The path installs CAPLL and configures the controller for LaunchLayer. Two setti
 
 This path creates no image pull secret, same as `deploy/nico`. Every image must already be on the node, or pullable from the node without credentials.
 
-- **NVKE controller and profiles:** taken from the release, or from `images.controller` and `images.profiles` in the stack config.
+- **NVKE controller:** taken from the release, or from `images.controller` in the stack config.
 - **CAPLL:** its chart runs `ghcr.io/dsx-ai-factory/cluster-api-provider-launchlayer/controller:v0.2.0`. The stack config's `mirror` setting does not apply to it, and no NVKR release pins it yet.
 
 While CAPLL's chart and image are private on GHCR, a site needs to:

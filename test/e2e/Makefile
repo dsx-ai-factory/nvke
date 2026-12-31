@@ -56,7 +56,6 @@ SITE_IMAGE_REGISTRY ?= ghcr.io/dsx-ai-factory/nvke
 SITE_NVKE_CONTROLLER_REPOSITORY ?= nvke-controller
 SITE_NVKE_CONTROLLER_IMAGE ?= $(SITE_IMAGE_REGISTRY)/$(SITE_NVKE_CONTROLLER_REPOSITORY):$(SITE_NVKE_CONTROLLER_VERSION)
 SITE_PROVISIONED_IMAGE ?= $(SITE_IMAGE_REGISTRY)/cluster-api-provider-provisioned:$(SITE_PROVISIONED_VERSION)
-SITE_PROFILES_IMAGE ?= nke-e2e-profiles:local
 
 # Build the controller from this checkout instead of pulling SITE_NVKE_CONTROLLER_IMAGE.
 #
@@ -144,10 +143,8 @@ ifeq ($(SITE_PROVISIONED_BUILD),1)
 else
 	docker pull --platform linux/$(SITE_ARCH) $(SITE_PROVISIONED_IMAGE)
 endif
-	docker buildx build --platform linux/$(SITE_ARCH) --load -t $(SITE_PROFILES_IMAGE) "$(REPO_ROOT)/controller/test/fixtures"
 	docker save --platform linux/$(SITE_ARCH) -o "$(SITE_INPUTS)/controller.tar" $(SITE_NVKE_CONTROLLER_IMAGE)
 	docker save --platform linux/$(SITE_ARCH) -o "$(SITE_INPUTS)/capi-provisioned.tar" $(SITE_PROVISIONED_IMAGE)
-	docker save --platform linux/$(SITE_ARCH) -o "$(SITE_INPUTS)/profiles.tar" $(SITE_PROFILES_IMAGE)
 	@echo "site inputs in $(SITE_INPUTS); see the site: block in e2e-config-example.yaml"
 
 # The validation image (Dockerfile). The context is the repository root;

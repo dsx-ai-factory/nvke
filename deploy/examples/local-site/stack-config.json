@@ -5,8 +5,7 @@
     "apiName": "forge"
   },
   "images": {
-    "controller": "REPLACE_CONTROLLER_IMAGE",
-    "profiles": "REPLACE_PROFILES_IMAGE"
+    "controller": "REPLACE_CONTROLLER_IMAGE"
   },
   "mirror": ""
 }

@@ -67,10 +67,6 @@
 #     capi-provisioned:
 #       repository: ghcr.io/dsx-ai-factory/nvke/cluster-api-provider-provisioned
 #       archive: ~/.cache/nke-e2e/site/capi-provisioned.tar
-#     profiles:       # built from controller/test/fixtures, published nowhere
-#       repository: nke-e2e-profiles
-#       tag: local
-#       archive: ~/.cache/nke-e2e/site/profiles.tar
 
 # What the machine running the suite supplies, rather than anything about the
 # site it reaches — which is why this is not under `site`.

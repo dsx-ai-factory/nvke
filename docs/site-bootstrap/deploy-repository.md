@@ -170,7 +170,7 @@ The install runs `helm upgrade --install --wait` for each item, with the item's 
 
 The committed deploy path is site-independent and names no digest. `nvkectl render deploy-path` writes a copy resolved for the site spec, the release, or both. The committed files are copied, never edited. The copy has:
 
-- `site-values.yaml` in every item that takes a site value, appended to its `values`: the trust domain, the management VIP, the node architecture's TPM plugin checksum, the controller and profiles images, and the name of the Secret each chart reads its credential from. No values file carries a credential. [`deploy/nico/README.md`](https://github.com/dsx-ai-factory/nvke/blob/main/deploy/nico/README.md#per-site-values) lists them.
+- `site-values.yaml` in every item that takes a site value, appended to its `values`: the trust domain, the management VIP, the node architecture's TPM plugin checksum, the controller image, and the name of the Secret each chart reads its credential from. No values file carries a credential. [`deploy/nico/README.md`](https://github.com/dsx-ai-factory/nvke/blob/main/deploy/nico/README.md#per-site-values) lists them.
 - `site-credentials/secrets.yaml`, a manifest item the render adds right after the first item, once the namespaces exist: the `nvke-database` Secret in the postgresql, temporal and controller items' namespaces, with the database password and the controller's connection string, and `spire-upstream-ca` in the spire item's namespace when the site uses a CA.
 - Each template item rendered, as a manifest item.
 - `charts/<item>/` holding the chart archive pulled by digest, for every chart the release carries; the item's `chart.path` points at it. A chart the release lacks stays as committed.

@@ -144,10 +144,8 @@ printf -- '-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----\n' >"${W
 export NVKECTL_SPIRE_CA_CERT_FILE="${WORK}/site/ca.crt" NVKECTL_SPIRE_CA_KEY_FILE="${WORK}/site/ca.key"
 printf 'spire:\n  trustDomain: nvke-site.nke.local\n  upstreamCA: true\n' >>"${WORK}/site/sitespec.yaml"
 SITESPEC="${WORK}/site/sitespec.yaml"
-# The example, filled in. deploy/nico enables profiles.image without a pin,
-# so the config names the image.
+# The example, filled in without a profiles image.
 sed -e 's|REPLACE_NICO_ENDPOINT|https://nico.example.com|; s|REPLACE_NICO_ORG_ID|org-1|; s|REPLACE_NICO_API_NAME|forge|' \
-    -e 's|"profiles": ""|"profiles": "ghcr.io/example/controller-profiles:v1"|' \
     "${REPO}/deploy/examples/stack-config.json" >"${WORK}/stack/stack-config.json"
 STACK="${WORK}/stack/stack-config.json"
 out="$("${NVKECTL}" inspect stack-config "${STACK}" 2>&1)" || fail "the filled example does not load: ${out}"
@@ -315,7 +313,6 @@ printf 'not really a chart\n' >"${WORK}/chart.tgz"
 layer="$(hex_of "${WORK}/chart.tgz")"
 d_cwe="$(fake_layout "${packages}" cwe '{"schemaVersion":2,"config":{"digest":"sha256:0"},"layers":[]}')"
 d_capnico="$(fake_layout "${packages}" capnico-controller-arm64 '{"schemaVersion":2,"config":{"digest":"sha256:1"},"layers":[]}')"
-d_profiles="$(fake_layout "${packages}" controller-profiles '{"schemaVersion":2,"config":{"digest":"sha256:2"},"layers":[]}')"
 d_temporal="$(fake_layout "${packages}" temporal "{\"schemaVersion\":2,\"layers\":[{\"mediaType\":\"application/vnd.cncf.helm.chart.content.v1.tar+gzip\",\"digest\":\"sha256:${layer}\",\"size\":$(wc -c <"${WORK}/chart.tgz" | tr -d ' ')}]}" "${WORK}/chart.tgz")"
 # The shape nvkr release export writes, with the fields the render reads.
 art() { printf '{"name":"%s","kind":"%s","digest":"%s","reference":"nvkr.local/nvke/%s@%s"%s}' "$1" "$2" "$3" "$1" "$3" "${4:-}"; }
@@ -323,11 +320,11 @@ zeros="$(printf '0%.0s' $(seq 1 64))"
 cat >"${WORK}/local.json" <<JSON
 {"schemaVersion":"nvkr.dev/release-description/v1","reference":"nvkr.local/nvke/releases@sha256:${zeros}","rootDigest":"sha256:${zeros}",
  "declaredQualification":"unqualified-local-execution","metadata":{"contentSubject":"sha256:${zeros}"},
- "outputs":[$(art cwe oci "${d_cwe}"),$(art capnico-controller-arm64 oci "${d_capnico}" ',"os":"linux","arch":"arm64"'),$(art controller-profiles oci "${d_profiles}"),$(art temporal helm-oci "${d_temporal}" ',"chartVersion":"0.74.0"')]}
+ "outputs":[$(art cwe oci "${d_cwe}"),$(art capnico-controller-arm64 oci "${d_capnico}" ',"os":"linux","arch":"arm64"'),$(art temporal helm-oci "${d_temporal}" ',"chartVersion":"0.74.0"')]}
 JSON
 rendered="${WORK}/rendered-release"
 out="$("${NVKECTL}" render deploy-path --deploy-path "${NICO}" --release "${WORK}/local.json" --nvkr-run-dir "${run_dir}" --arch linux/arm64 --out "${rendered}" 2>&1)" || fail "render exited $?: ${out}"
-expect "render reports the images" "^images: nvkr.local/nvke/capnico-controller-arm64@${d_capnico}, nvkr.local/nvke/cwe@${d_cwe}, nvkr.local/nvke/controller-profiles@${d_profiles}$" "${out}"
+expect "render reports the images" "^images: nvkr.local/nvke/capnico-controller-arm64@${d_capnico}, nvkr.local/nvke/cwe@${d_cwe}$" "${out}"
 expect "render says where a missing chart comes from" '^nktp: nktp is not in the release; the chart comes from the deploy path or its repository$' "${out}"
 [[ -f "${rendered}/charts/temporal/temporal-${d_temporal#sha256:}.tgz" ]] && pass "the temporal archive is in the rendered tree" || fail "temporal archive missing"
 [[ "$(cat "${rendered}/charts/temporal/temporal-${d_temporal#sha256:}.tgz")" == "not really a chart" ]] && pass "the archive is the layout's blob" || fail "archive content"
@@ -346,12 +343,11 @@ expect "postgresql still comes from its public repository" 'helm upgrade --insta
 expect "nktp still comes from its public repository" 'helm upgrade --install nktp nktp --repo https://helm.ngc.nvidia.com/nvidia --version 0.4.0 ' "${out}"
 expect "the controller takes its images from release-images.yaml" "helm upgrade --install nvke-controller .*/controller/deploy/charts/controller .*--values ${rendered}/controller/release-images.yaml" "${out}"
 grep -q "repository: \"nvkr.local/nvke/cwe\"" "${rendered}/controller/release-images.yaml" && pass "release-images.yaml carries the cwe repository" || fail "release-images.yaml"
-grep -q "digest: \"${d_profiles}\"" "${rendered}/controller/release-images.yaml" && pass "and the profiles digest" || fail "profiles digest"
 expect "capnico is applied through a kustomization" "^kubectl kustomize ${rendered}/capnico" "${out}"
 expect "the kustomization names the local image" "^=== kustomization: nvkr.local/nvke/capnico-controller-arm64@${d_capnico}$" "${out}"
 grep -q '^  - capnico.yaml$' "${rendered}/capnico/kustomization.yaml" && pass "the kustomization lists the committed manifest" || fail "kustomization resources"
 reject "release.yaml is not a kustomization resource" 'release.yaml' "$(cat "${rendered}/capnico/kustomization.yaml")"
-for image in cwe capnico-controller-arm64 controller-profiles; do
+for image in cwe capnico-controller-arm64; do
   expect "${image} is imported from its layout" "^tar -c -C ${packages}/${image} \\. ?$" "${out}"
   expect "${image} is named for the kubelet" "^ctr -n k8s.io images import --local --digests --base-name nvkr.local/nvke/${image} - ?$" "${out}"
   expect "${image} is checked after the import" "^ctr -n k8s.io images ls -q name==nvkr.local/nvke/${image}@sha256:[0-9a-f]{64} ?$" "${out}"
@@ -371,7 +367,7 @@ mv "${packages}/cwe.gone" "${packages}/cwe"
 cat >"${WORK}/no-cwe.json" <<JSON
 {"schemaVersion":"nvkr.dev/release-description/v1","reference":"nvkr.local/nvke/releases@sha256:${zeros}","rootDigest":"sha256:${zeros}",
  "declaredQualification":"unqualified-local-execution","metadata":{"contentSubject":"sha256:${zeros}"},
- "outputs":[$(art capnico-controller-arm64 oci "${d_capnico}" ',"os":"linux","arch":"arm64"'),$(art controller-profiles oci "${d_profiles}")]}
+ "outputs":[$(art capnico-controller-arm64 oci "${d_capnico}" ',"os":"linux","arch":"arm64"')]}
 JSON
 out="$("${NVKECTL}" render deploy-path --deploy-path "${NICO}" --release "${WORK}/no-cwe.json" --nvkr-run-dir "${run_dir}" --arch linux/amd64 --out "${WORK}/refused" 2>&1)" && fail "render without cwe exited 0"
 expect "the missing image artifact is named" 'controller: image cwe is not in the release' "${out}"
@@ -382,7 +378,7 @@ expect "the wrong architecture is named" 'capnico: image: capnico-controller is 
 cat >"${WORK}/other-chart.json" <<JSON
 {"schemaVersion":"nvkr.dev/release-description/v1","reference":"nvkr.local/nvke/releases@sha256:${zeros}","rootDigest":"sha256:${zeros}",
  "declaredQualification":"unqualified-local-execution","metadata":{"contentSubject":"sha256:${zeros}"},
- "outputs":[$(art cwe oci "${d_cwe}"),$(art capnico-controller-arm64 oci "${d_capnico}" ',"os":"linux","arch":"arm64"'),$(art controller-profiles oci "${d_profiles}"),$(art temporal helm-oci "${d_temporal}" ',"chartVersion":"9.9.9"')]}
+ "outputs":[$(art cwe oci "${d_cwe}"),$(art capnico-controller-arm64 oci "${d_capnico}" ',"os":"linux","arch":"arm64"'),$(art temporal helm-oci "${d_temporal}" ',"chartVersion":"9.9.9"')]}
 JSON
 out="$("${NVKECTL}" render deploy-path --deploy-path "${NICO}" --release "${WORK}/other-chart.json" --nvkr-run-dir "${run_dir}" --arch linux/arm64 --out "${WORK}/other-chart" 2>&1)" || fail "render with another chart version exited $?: ${out}"
 expect "the chart version difference is a warning" '^warning: temporal: the release carries temporal 9.9.9, release.yaml pins 0.74.0' "${out}"
@@ -675,8 +671,8 @@ if [[ "$(uname -s)" != Linux || "$(id -u)" != 0 ]]; then
   out="$(lsite setup)" && fail "local-site.sh setup off Linux or without root exited 0"
   expect "setup names what it needs" '^local-site: run as root|^local-site: run this inside the Colima machine' "${out}"
 fi
-# The example stack config loads once the setup's two image names are in.
-sed -e 's|REPLACE_CONTROLLER_IMAGE|nvke.local/nke-controller:local|' -e 's|REPLACE_PROFILES_IMAGE|nvke.local/controller-profiles:local|' "${REPO}/deploy/examples/local-site/stack-config.json" >"${WORK}/local-stack-config.json"
+# The example stack config loads once the setup's controller image name is in.
+sed -e 's|REPLACE_CONTROLLER_IMAGE|nvke.local/nke-controller:local|' "${REPO}/deploy/examples/local-site/stack-config.json" >"${WORK}/local-stack-config.json"
 out="$("${NVKECTL}" inspect stack-config "${WORK}/local-stack-config.json" 2>&1)" || fail "the local site's stack config does not load: ${out}"
 expect "the local site's stack config names nico-sim" "^STACK_NICO_ENDPOINT='http://172.26.0.1:18080'$" "${out}"
 

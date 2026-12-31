@@ -17,7 +17,6 @@ chart:
   # their repository and digest into release-images.yaml.
   artifact: controller-chart
   imageArtifact: cwe
-  profilesArtifact: controller-profiles
 release:
   name: nvke-controller
   namespace: nvke-controller

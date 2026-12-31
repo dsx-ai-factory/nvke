@@ -373,8 +373,6 @@ export CNPG_CLOUD_PASSWORD="${CNPG_CLOUD_PASSWORD:-example-password}"
 export CNPG_TEMPORAL_PASSWORD="${CNPG_TEMPORAL_PASSWORD:-example-password}"
 export TENANT_ACCESS_ENABLED=true
 export NKE_OIDC_AUTH_ENABLED=true
-# Config profiles and runbooks only. OS images come from the releases below.
-export NVKE_CONTROLLER_PROFILES_DIR="${NVKE_CONTROLLER_PROFILES_DIR:-${CONTROLLER_ROOT}/test/fixtures/profiles}"
 RELEASES_SRC="${NVKE_CONTROLLER_RELEASES_DIR:-${CONTROLLER_ROOT}/test/fixtures/releases}"
 [[ -d "${RELEASES_SRC}" ]] || fail "releases not found at ${RELEASES_SRC}"
 export NVKE_CONTROLLER_RELEASES_DIR="${STATE_DIR}/releases"
@@ -545,15 +543,6 @@ git_sha="$(git -C "${WORKSPACE_ROOT}" rev-parse HEAD)"
 git_short_sha="$(git -C "${WORKSPACE_ROOT}" rev-parse --short=12 HEAD)"
 NVKE_CONTROLLER_IMAGE="cwe-e2e:${git_short_sha}"
 NVKE_CONTROLLER_BUILD_VERSION="e2e-${git_short_sha}"
-NVKE_CONTROLLER_PROFILES_TILT_IMAGE="docker.local/cwe-profiles:tilt"
-
-# Both host builds pull their bases through the mirror; see dockerhub_build_args.
-log "building the profiles fixture image ${NVKE_CONTROLLER_PROFILES_TILT_IMAGE}"
-mapfile -t profiles_build_args < <(dockerhub_build_args test/fixtures/Dockerfile)
-docker build --platform "linux/${host_arch}" "${profiles_build_args[@]}" \
-  --file test/fixtures/Dockerfile --tag "${NVKE_CONTROLLER_PROFILES_TILT_IMAGE}" test/fixtures \
-  >"${STATE_DIR}/profiles-image-build.log" 2>&1 ||
-  { tail -n 40 "${STATE_DIR}/profiles-image-build.log" >&2; fail "building the profiles image failed"; }
 
 log "building the controller image ${NVKE_CONTROLLER_IMAGE}"
 mapfile -t cwe_build_args < <(dockerhub_build_args "${CONTROLLER_ROOT}/Dockerfile")
@@ -564,7 +553,6 @@ DOCKER_BUILDKIT=1 docker build --platform "linux/${host_arch}" "${cwe_build_args
   --tag "${NVKE_CONTROLLER_IMAGE}" "${WORKSPACE_ROOT}" \
   >"${STATE_DIR}/cwe-image-build.log" 2>&1 ||
   { tail -n 60 "${STATE_DIR}/cwe-image-build.log" >&2; fail "building the controller image failed"; }
-export NVKE_CONTROLLER_PROFILES_PRELOADED=true
 
 # ── Management cluster: kind + CAPI core ────────────────────────────────────
 log "creating the kind management cluster ${KIND_CLUSTER_NAME} with CAPI core"
@@ -579,8 +567,8 @@ configure_kind_dockerhub_mirror "${KIND_CLUSTER_NAME}"
 make -C "${CONTROLLER_ROOT}" capi-core-up KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME}" \
   REGISTRY_MIRROR_IMAGE="$(dockerhub_image registry:2)"
 kind get kubeconfig --name "${KIND_CLUSTER_NAME}" >"${E2E_KUBECONFIG}"
-log "loading ${NVKE_CONTROLLER_IMAGE} and ${NVKE_CONTROLLER_PROFILES_TILT_IMAGE} into the kind cluster"
-kind load docker-image --name "${KIND_CLUSTER_NAME}" "${NVKE_CONTROLLER_IMAGE}" "${NVKE_CONTROLLER_PROFILES_TILT_IMAGE}"
+log "loading ${NVKE_CONTROLLER_IMAGE} into the kind cluster"
+kind load docker-image --name "${KIND_CLUSTER_NAME}" "${NVKE_CONTROLLER_IMAGE}"
 
 # ── Tilt: controller, SPIRE, nico-vms, CAPNICo ─────────────────────────────────────
 # No site_controller_vip: the kind node's container address is not routable

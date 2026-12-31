@@ -742,10 +742,6 @@ site:
     capi-provisioned:
       repository: ${SITE_IMAGES}/cluster-api-provider-provisioned
       archive: $(yaml_str "${SITE_INPUTS}/capi-provisioned.tar")
-    profiles:
-      repository: nke-e2e-profiles
-      tag: local
-      archive: $(yaml_str "${SITE_INPUTS}/profiles.tar")
 EOF
   # -e2e.keep-site holds only the site node. The tenant's own cleanup
   # still deletes a failed tenant's cluster, which releases the very

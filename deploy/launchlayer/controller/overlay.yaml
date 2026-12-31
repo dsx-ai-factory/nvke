@@ -102,11 +102,6 @@ temporal:
     namespace: nvke-controller
     queue: nvke-controller-tasks
 
-profiles:
-  path: /profiles
-  image:
-    enabled: true
-
 spiffe:
   enabled: true
   endpointSocket: unix:///spiffe-workload-api/spire-agent.sock

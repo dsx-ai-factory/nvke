@@ -1180,7 +1180,6 @@ func siteSpec(cfg config.Config, name string) (site.Spec, error) {
 		ImageArchives: []string{
 			inRepo(repo, images.Controller.Archive),
 			inRepo(repo, images.CAPIProvisioned.Archive),
-			inRepo(repo, images.Profiles.Archive),
 		},
 		KubernetesVersion:    versions[versionKube],
 		CNI:                  siteCNI,
@@ -1257,8 +1256,6 @@ func newStack(cfg config.Config, arch string) (site.Stack, []string, error) {
 	}
 	DeferCleanup(cleanupAssets)
 
-	images := cfg.Site.Images
-	profiles := site.Image{Repository: images.Profiles.Repository, Tag: images.Profiles.Tag}
 	tenantPassword, err := randomHex(16)
 	if err != nil {
 		return site.Stack{}, nil, err
@@ -1268,11 +1265,10 @@ func newStack(cfg config.Config, arch string) (site.Stack, []string, error) {
 		return site.Stack{}, nil, err
 	}
 	unameArch := map[string]string{"amd64": "x86_64", "arm64": "arm64"}[arch]
-	GinkgoLogr.Info("deploying the stack", "controller", controller.Ref(), "profiles", profiles.Ref())
+	GinkgoLogr.Info("deploying the stack", "controller", controller.Ref())
 	stack, err := setNodeProvisioningTimeout(allowTenantNodeLabels(site.Stack{
 		Assets:     assets,
 		Controller: controller,
-		Profiles:   profiles,
 		Provider:   deployConfig,
 		// The login baked into tenant nodes' user-data. Nothing outside the
 		// run needs it.

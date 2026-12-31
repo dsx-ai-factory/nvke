@@ -1316,59 +1316,6 @@ _controller_compile_script = """
       CGO_ENABLED=0 GOOS=linux GOARCH="%s" make build
 """ % _controller_tilt_goarch
 
-# Default to the sanitized fixture that ships in this repository. It is
-# Apache-2.0, builds from a Docker Hub base, and is what CI already uses
-# (hack/ci/backend-e2e.sh). Defaulting to the nke-site-deploy sibling instead meant
-# a plain `tilt up` failed for anyone without that checkout, even though a
-# working profiles tree was one directory away.
-#
-# Point NVKE_CONTROLLER_PROFILES_DIR at nke-site-deploy/cwe-profiles/profiles to exercise
-# the fleet profiles.
-_controller_profiles_dir = (os.getenv("NVKE_CONTROLLER_PROFILES_DIR", "") or _tilt_env.get("NVKE_CONTROLLER_PROFILES_DIR", "")).strip()
-if _controller_profiles_dir == "":
-    _controller_profiles_dir = os.path.abspath(os.path.join(config.main_dir, "test", "fixtures", "profiles"))
-elif not _controller_profiles_dir.startswith("/"):
-    _controller_profiles_dir = os.path.abspath(os.path.join(config.main_dir, _controller_profiles_dir))
-_controller_profiles_preloaded = os.getenv("NVKE_CONTROLLER_PROFILES_PRELOADED", "") == "true"
-# Starlark's os.path has exists/join but not isdir.
-if not _controller_profiles_preloaded and not _controller_profiles_dir:
-    fail("NVKE_CONTROLLER_PROFILES_DIR must point to an external profiles directory")
-if not _controller_profiles_preloaded and not os.path.exists(_controller_profiles_dir):
-    fail("Controller profiles not found at %s. Set NVKE_CONTROLLER_PROFILES_DIR to a profiles tree; the in-repo fixture is controller/test/fixtures/profiles and the fleet profiles live in nke-site-deploy." % _controller_profiles_dir)
-
-_controller_profiles_context = os.path.dirname(_controller_profiles_dir)
-_controller_profiles_dockerfile = os.path.join(_controller_profiles_context, "Dockerfile")
-_controller_profiles_runbooks_dir = os.path.join(_controller_profiles_context, "runbooks")
-
-# Match hack/tilt-controller-chart-values.yaml: when profiles.image is on, skip baking
-# profiles into the Tilt controller image and skip live_update sync into the read-only mount.
-_controller_profiles_image_enabled = True
-
-if _controller_profiles_image_enabled:
-    if _controller_profiles_preloaded:
-        print("Using preloaded docker.local/cwe-profiles:tilt image")
-    else:
-        _controller_image_deps = _controller_image_deps + ["docker.local/cwe-profiles:tilt"]
-        _controller_image_keys = _controller_image_keys + [("profiles.image.repository", "profiles.image.tag")]
-        if not os.path.exists(_controller_profiles_dockerfile):
-            fail("Controller profiles Dockerfile not found at %s" % _controller_profiles_dockerfile)
-        if not os.path.exists(_controller_profiles_runbooks_dir):
-            fail("Controller profile runbooks not found at %s" % _controller_profiles_runbooks_dir)
-        custom_build(
-            ref="docker.local/cwe-profiles:tilt",
-            command=[
-                "bash", "-c",
-                """
-                set -euo pipefail
-                if [ "$(uname -s)" = "Darwin" ] && [ -z "${DOCKER_HOST:-}" ]; then
-                  export DOCKER_HOST="${COLIMA_DOCKER_HOST:-unix://${HOME}/.colima/default/docker.sock}"
-                fi
-                retry() { "$@" || { echo "docker build failed, retrying once in 15s" >&2; sleep 15; "$@"; }; }; retry docker build --platform linux/%s --tag "$EXPECTED_REF" -f "%s" "%s"
-                """ % (_controller_tilt_goarch, _controller_profiles_dockerfile, _controller_profiles_context),
-            ],
-            deps=[_controller_profiles_dir, _controller_profiles_runbooks_dir, _controller_profiles_dockerfile],
-        )
-
 # docker build runs through a one-shot retry: the mirror can 404 a layer it just resolved.
 _controller_build_script = """
       set -euo pipefail
@@ -1432,7 +1379,7 @@ local_resource(
 # Applies the releases the controller resolves every OS image from.
 _nke_release_dir = (os.getenv("NVKE_CONTROLLER_RELEASES_DIR", "") or _tilt_env.get("NVKE_CONTROLLER_RELEASES_DIR", "")).strip()
 if _nke_release_dir == "":
-    _nke_release_dir = os.path.join(_controller_profiles_context, "releases")
+    _nke_release_dir = os.path.abspath(os.path.join(config.main_dir, "test", "fixtures", "releases"))
 elif not _nke_release_dir.startswith("/"):
     _nke_release_dir = os.path.abspath(os.path.join(config.main_dir, _nke_release_dir))
 

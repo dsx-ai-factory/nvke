@@ -30,7 +30,7 @@ import (
 // They need bash, python3 and helm, and a clone DeployPathRef resolves in.
 // The SPIRE chart is fetched from its repository and is skipped offline.
 
-// deployPath exports the pinned deploy path, or skips.
+// deployPath copies the current deploy sources, or skips.
 func deployPath(t *testing.T) string {
 	t.Helper()
 	if testing.Short() {
@@ -49,11 +49,14 @@ func deployPath(t *testing.T) string {
 	if exec.CommandContext(context.Background(), "git", "-C", repo, "cat-file", "-e", DeployPathRef+"^{commit}").Run() != nil {
 		t.Skipf("%s does not resolve in this clone", DeployPathRef)
 	}
-	dir, err := ExportRef(context.Background(), repo, DeployPathRef, CurrentLayout().Export)
-	if err != nil {
-		t.Fatal(err)
+	// Render the source under development, including uncommitted chart edits.
+	// ExportRef's committed-source contract is covered separately in ref_test.go.
+	dir := t.TempDir()
+	for _, rel := range CurrentLayout().Export {
+		if err := os.CopyFS(filepath.Join(dir, rel), os.DirFS(filepath.Join(repo, rel))); err != nil {
+			t.Fatal(err)
+		}
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return dir
 }
 
@@ -311,7 +314,6 @@ func TestSBOMAgainstDeployPath(t *testing.T) {
 		}
 
 		for _, want := range []string{
-			"nvcr.io/nvke/profiles:run-42",
 			"https://10.0.0.5:30443/.well-known/openid-configuration",
 			"e2e-site.nke.local",
 			"clusters/finalizers",

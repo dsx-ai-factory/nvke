@@ -712,7 +712,6 @@ git_sha="$(git -C "${WORKSPACE_ROOT}" rev-parse HEAD)"
 git_short_sha="$(git -C "${WORKSPACE_ROOT}" rev-parse --short=12 HEAD)"
 NVKE_CONTROLLER_IMAGE="${NVKE_CONTROLLER_IMAGE:-cwe-e2e:${git_short_sha}}"
 NVKE_CONTROLLER_BUILD_VERSION="${NVKE_CONTROLLER_BUILD_VERSION:-e2e-${git_short_sha}}"
-NVKE_CONTROLLER_PROFILES_TILT_IMAGE="docker.local/cwe-profiles:tilt"
 # Matches the ref the manifest names; Tilt builds the same tag via custom_build.
 CAPD_REBOOT_IMAGE="ko.local/capd-reboot-controller"
 DSX_IDENTITY_EXCHANGE_IMAGE=""
@@ -738,17 +737,6 @@ fi
 
 # Every host build below pulls its bases through the mirror; see
 # dockerhub_build_args in backend-e2e-lib.sh.
-log "building the sanitized profiles fixture image"
-mapfile -t profiles_build_args < <(dockerhub_build_args test/fixtures/Dockerfile)
-build_with_retry \
-  --platform "linux/${host_arch}" \
-  --file test/fixtures/Dockerfile \
-  "${profiles_build_args[@]}" \
-  --tag "${NVKE_CONTROLLER_PROFILES_TILT_IMAGE}" \
-  test/fixtures
-printf '%s\n' "${NVKE_CONTROLLER_PROFILES_TILT_IMAGE}" >"${STATE_DIR}/cwe-profiles-image-ref.txt"
-docker image inspect "${NVKE_CONTROLLER_PROFILES_TILT_IMAGE}" >"${STATE_DIR}/cwe-profiles-image.json"
-
 log "building controller image ${NVKE_CONTROLLER_IMAGE} for the ${host_arch} CAPD runner"
 mapfile -t cwe_build_args < <(dockerhub_build_args "${CONTROLLER_ROOT}/Dockerfile")
 DOCKER_BUILDKIT=1 build_with_retry \
@@ -923,7 +911,6 @@ kind create cluster \
   --wait 5m
 configure_kind_dockerhub_mirror "${KIND_CLUSTER_NAME}"
 kind load docker-image --name "${KIND_CLUSTER_NAME}" "${NVKE_CONTROLLER_IMAGE}"
-kind load docker-image --name "${KIND_CLUSTER_NAME}" "${NVKE_CONTROLLER_PROFILES_TILT_IMAGE}"
 
 # The suite finds SPIRE's ConfigMap and pods from the release name. Its own
 # default is "spire", which is what both paths now install: Tilt installs SPIRE
@@ -1289,7 +1276,6 @@ if [[ "${NKE_E2E_LABEL_FILTER:-}" =~ ${authz_selected} ]]; then
 fi
 "${tilt_exec}" env \
   KIND_CLUSTER_NAME="${KIND_CLUSTER_NAME}" \
-  NVKE_CONTROLLER_PROFILES_PRELOADED=true \
   TENANT_ACCESS_ENABLED=true \
   NKE_OIDC_AUTH_ENABLED=true \
   NKE_AUTHZ_ENABLED="${tilt_authz_enabled}" \
@@ -1298,7 +1284,6 @@ fi
   CNPG_SUPERUSER_PASSWORD=example-password \
   CNPG_CLOUD_PASSWORD=example-password \
   CNPG_TEMPORAL_PASSWORD=example-password \
-  NVKE_CONTROLLER_PROFILES_DIR=/workspace/cloud-workflow-engine/test/fixtures/profiles \
   CAPNICO_SOURCE_DIR="${CAPNICO_SOURCE_CONTAINER_DIR}" \
   CAPD_NODE_IMAGE="${CAPD_NODE_IMAGE}" \
   CAPD_KINDEST_NODE_IMAGE="${CAPD_NODE_IMAGE}" \
