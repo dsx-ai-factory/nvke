@@ -23,16 +23,17 @@
 #      attested to the bootstrap SPIRE server over TPM, and the allowlist that
 #      admitted it was filled in by CWE from the NicoMachine, not by the site spec.
 #
-# Four inputs the bootstrap reads and this script prepares:
+# How the control plane boots: the site spec carries the boot settings itself,
+# in infra.nico.controlPlane: ipxeScript (the iPXE script NICo boots each
+# machine with), bootstrapFiles (files written on first boot), and
+# preBootstrapCommands and postBootstrapCommands (commands run before and after
+# the NVKE controller's node bootstrap commands). The values here do what the
+# release fixture's user data does.
+#
+# The inputs the bootstrap reads and this script prepares:
 #   - NVKECTL_NICO_CREDENTIALS: the token file for nico-sim's API.
-#   - NVKECTL_NODE_USER, NVKECTL_NODE_PASSWORD: the login the controller puts on
-#     each node, with throwaway values. `bootstrap site` creates the Secret that
-#     carries it.
 #   - NVKECTL_NICO_ALLOW_INSECURE_ENDPOINT: nico-sim serves http, which the
 #     bootstrap refuses for a NICo it sends the token to unless told.
-#   - infra.nico.releases: the MachineImage and ClusterRelease the controller
-#     resolves infra.nico.controlPlane.release from, copied from the in-repo
-#     fixtures. `bootstrap site` applies them before it creates the cluster.
 # One thing it does not supply, which this script hands it through an env hook:
 #   - NVKECTL_NVKE_CONTROLLER_PROFILES_IMAGE: an OCI image reference whose /profiles
 #     tree supplies legacy catalog files for the profile-label backfill. Without
@@ -59,7 +60,6 @@ REPO_ROOT="$(dirname "${CLI_DIR}")"
 NVKECTL="${NVKECTL:-${CLI_DIR}/bin/nvkectl}"
 NICO_SIM_DIR="${REPO_ROOT}/controller/nico-sim"
 PROFILES_FIXTURE_DIR="${REPO_ROOT}/controller/test/fixtures"
-RELEASES_FIXTURE_DIR="${PROFILES_FIXTURE_DIR}/releases"
 
 E2E_CLUSTER_NAME="nvke-e2e-nico"
 BOOTSTRAP_KIND_CLUSTER="${NVKECTL_BOOTSTRAP_CLUSTER_NAME:-nvkectl-bootstrap}"
@@ -97,17 +97,13 @@ NICO_VPC_ID="00000000-0000-0000-0000-000000000002"
 NICO_SUBNET_ID="00000000-0000-0000-0000-000000000003"
 NICO_SSH_KEY_GROUP_ID="00000000-0000-0000-0000-000000000004"
 NICO_INSTANCE_TYPE_ID="00000000-0000-0000-0000-000000000005"
-# The release is a ClusterRelease from the releases fixture.
-OS_PROFILE="${NVKECTL_E2E_NICO_OS_PROFILE:-nvke-local-dev-kindest-arm64}"
 # The controller's API port on the bootstrap host, and the isolated nvkectl
 # config the teardown check writes its site entry to.
 CWE_PORT=30080
 
 SPIRE_TRUST_DOMAIN="${NVKECTL_E2E_SPIRE_TRUST_DOMAIN:-nvkectl-e2e.example.test}"
-# The controller's namespace in the bootstrap cluster, and the Secret
-# `bootstrap site` creates there from the node login.
+# The controller's namespace in the bootstrap cluster.
 CONTROLLER_NAMESPACE=nvke-controller
-TENANT_SECRET=dgxc-tenant-credentials
 
 TENANT_KUBECONFIG="${SCRIPT_DIR}/.tenant-nico.kubeconfig"
 RENDERED_SITESPEC="${SCRIPT_DIR}/.sitespec.nico.rendered.yaml"
@@ -138,12 +134,11 @@ KUBECONFIG_DIR="$(mktemp -d)"
 export KUBECONFIG="${KUBECONFIG_DIR}/config"
 export KUBECACHEDIR="${KUBECONFIG_DIR}/cache"
 CNI_BUNDLE_DIR="$(mktemp -d)"
-# What the site spec's infra.nico and infra.nico.releases name.
+# What NVKECTL_NICO_CREDENTIALS names.
 TOKEN_FILE="${SIM_STATE_DIR}/bootstrap-nico.token"
 # The command refuses to overwrite a key file, so each run writes its own, which
 # SIM_STATE_DIR's cleanup removes.
 ETCD_KEY_FILE="${SIM_STATE_DIR}/etcd-encryption-key.json"
-RELEASES_DIR="${SIM_STATE_DIR}/releases"
 
 # ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -390,16 +385,32 @@ umask 077
 printf '%s' "${NICO_TOKEN_VALUE}" >"${TOKEN_FILE}"
 umask 022
 export NVKECTL_NICO_CREDENTIALS="${TOKEN_FILE}"
-export NVKECTL_NODE_USER="${NODE_USER_VALUE}"
-export NVKECTL_NODE_PASSWORD="${NODE_PASSWORD_VALUE}"
 export NVKECTL_NICO_ALLOW_INSECURE_ENDPOINT=1
 
-# Only the release pair the OS profile names, not every fixture release.
-mkdir -p "${RELEASES_DIR}"
-for kind in machineimage clusterrelease; do
-  cp "${RELEASES_FIXTURE_DIR}/${OS_PROFILE}-${kind}.yaml" "${RELEASES_DIR}/" ||
-    fail "no ${OS_PROFILE} ${kind} fixture in ${RELEASES_FIXTURE_DIR}"
-done
+# The bootstrap inputs do what the release fixture's user data does, minus the
+# SPIRE files and restarts, which NVKE adds itself.
+boot_lines="$(
+  cat <<'EOF'
+      ipxeScript: |
+        #!ipxe
+        echo local-dev placeholder
+      bootstrapFiles:
+        - path: /etc/sysctl.d/60-custom.conf
+          owner: root:root
+          permissions: '0755'
+          content: |
+            net.ipv6.conf.all.disable_ipv6 = 1
+            net.ipv6.conf.default.disable_ipv6 = 1
+            net.ipv6.conf.lo.disable_ipv6 = 1
+      preBootstrapCommands:
+        - sysctl --system
+        - systemctl restart procps
+        - mkdir -p /run/cluster-api
+        - echo success > /run/cluster-api/bootstrap-success.complete
+      postBootstrapCommands:
+        - sh -c 'nohup sh -c "for i in \$(seq 1 90); do [ -S /tmp/spire-agent/public/api.sock ] && systemctl restart nvke-agent.service && exit 0; sleep 1; done; exit 1" >/var/log/nvke-agent-spire-wait.log 2>&1 &'
+EOF
+)"
 
 vip_line=""
 if [ -n "${CONTROL_PLANE_VIP}" ]; then
@@ -424,8 +435,7 @@ infra:
         - ${NICO_SUBNET_ID}
       sshKeyGroupIDs:
         - ${NICO_SSH_KEY_GROUP_ID}
-      release: ${OS_PROFILE}
-    releases: ${RELEASES_DIR}
+${boot_lines}
 cluster:
 ${vip_line}
   k8sVersion: "1.37.0"
@@ -478,16 +488,10 @@ printf 'clientID: example\nclientSecret: example\n' >"${SIM_STATE_DIR}/client-cr
 expect_refusal "a client-credentials NICo token file" "client-credentials form is not supported" \
   env NVKECTL_NICO_CREDENTIALS="${SIM_STATE_DIR}/client-credentials.token" "${NVKECTL}" bootstrap site --dry-run -f "${RENDERED_SITESPEC}"
 
-expect_refusal "no node login password" "NVKECTL_NODE_PASSWORD is not set" \
-  env -u NVKECTL_NODE_PASSWORD "${NVKECTL}" bootstrap site --dry-run -f "${RENDERED_SITESPEC}"
-
 # A node login in the site spec is a credential in a file meant to be committed.
-sed 's#^    releases: #    tenant:\n      user: example\n    releases: #' "${RENDERED_SITESPEC}" >"${SIM_STATE_DIR}/spec-tenant.yaml"
+sed 's#^    controlPlane:#    tenant:\n      user: example\n    controlPlane:#' "${RENDERED_SITESPEC}" >"${SIM_STATE_DIR}/spec-tenant.yaml"
 grep -q '^    tenant:' "${SIM_STATE_DIR}/spec-tenant.yaml" || fail "the test spec did not gain an infra.nico.tenant block"
 expect_refusal "infra.nico.tenant in the site spec" "infra.nico.tenant is no longer accepted" dry_run "${SIM_STATE_DIR}/spec-tenant.yaml"
-
-sed "s#^    releases: .*#    releases: ${SIM_STATE_DIR}/no-such-releases#" "${RENDERED_SITESPEC}" >"${SIM_STATE_DIR}/spec-releases.yaml"
-expect_refusal "an infra.nico.releases path that does not exist" "infra.nico.releases" dry_run "${SIM_STATE_DIR}/spec-releases.yaml"
 
 # spire.externalAddress is what nodes dial to reach SPIRE, so it is required
 # unless --disable-mtls, which deploys no SPIRE and reads nothing from it.
@@ -495,7 +499,7 @@ grep -v '^  externalAddress:' "${RENDERED_SITESPEC}" >"${SIM_STATE_DIR}/spec-no-
 expect_refusal "no spire.externalAddress with mTLS" "spire.externalAddress" dry_run "${SIM_STATE_DIR}/spec-no-address.yaml"
 "${NVKECTL}" bootstrap site --dry-run --disable-mtls -f "${SIM_STATE_DIR}/spec-no-address.yaml" >/dev/null ||
   fail "bootstrap site --dry-run --disable-mtls refused a nico spec without spire.externalAddress"
-log "PASS: the binary refuses a bad token file, an http endpoint without the opt-in, a spec-borne node login and bad paths"
+log "PASS: the binary refuses a bad token file, an http endpoint without the opt-in and a spec-borne node login"
 
 # ── Stage 3b: the site spec hands off to the stack install ─────────────────
 #
@@ -676,14 +680,6 @@ KIND_EXPERIMENTAL_PROVIDER=nerdctl kind get kubeconfig --name "${BOOTSTRAP_KIND_
 defer rm -f "${bootstrap_kubeconfig}"
 bk() { kubectl --kubeconfig "${bootstrap_kubeconfig}" "$@"; }
 
-# What the node login and infra.nico.releases asked for, which the
-# controller needed to create the first node at all.
-bk get clusterrelease "${OS_PROFILE}" >/dev/null 2>&1 ||
-  fail "the ClusterRelease ${OS_PROFILE} infra.nico.releases names was not applied to the bootstrap cluster"
-bk -n "${CONTROLLER_NAMESPACE}" get secret "${TENANT_SECRET}" >/dev/null 2>&1 ||
-  fail "the tenant credentials Secret ${CONTROLLER_NAMESPACE}/${TENANT_SECRET} the node login asks for was not created"
-log "PASS: bootstrap site applied ${OS_PROFILE} and created the tenant credentials Secret"
-
 sim_nodes="$(nerdctl ps -q --filter "label=${SIM_LABEL}" | wc -l | tr -d ' ')"
 [ "${sim_nodes}" -eq "${NODE_COUNT}" ] ||
   fail "nico-sim is running ${sim_nodes} node container(s), expected ${NODE_COUNT}"
@@ -715,6 +711,17 @@ for node in $(nerdctl ps -q --filter "label=${SIM_LABEL}"); do
     fail "node ${node}'s spire-agent is not configured for the published SPIRE NodePort 30081" "${agent_conf}"
 done
 log "PASS: each node's spire-agent points at spire.externalAddress ${GATEWAY}, on NodePort 30081"
+
+# Each bootstrap input left its mark on every node.
+for node in $(nerdctl ps -q --filter "label=${SIM_LABEL}"); do
+  nerdctl exec "${node}" grep -q disable_ipv6 /etc/sysctl.d/60-custom.conf ||
+    fail "node ${node} has no /etc/sysctl.d/60-custom.conf from infra.nico.controlPlane.bootstrapFiles"
+  nerdctl exec "${node}" test -f /run/cluster-api/bootstrap-success.complete ||
+    fail "node ${node} did not run infra.nico.controlPlane.preBootstrapCommands"
+  nerdctl exec "${node}" test -f /var/log/nvke-agent-spire-wait.log ||
+    fail "node ${node} did not run infra.nico.controlPlane.postBootstrapCommands"
+done
+log "PASS: each node wrote bootstrapFiles and ran preBootstrapCommands and postBootstrapCommands"
 
 # The allowlist is the point of the dynamic path: nothing in the site spec
 # lists a thumbprint, so every hash SPIRE admits came from a NicoMachine.
@@ -780,18 +787,14 @@ check_saved_key_matches_nodes "${ETCD_KEY_FILE}" "${cp_containers[@]}"
 
 # ── Stage 6: the credentials went where they belong, and nowhere else ──────
 #
-# The Secrets hold what the environment held; and neither value appears in what
-# nvkectl printed or in what the controller and CAPNICo logged, which is where a
-# credential that took the wrong path would show.
+# The Secret holds what the environment held; and the token appears in neither
+# what nvkectl printed nor what the controller and CAPNICo logged, which is where
+# a credential that took the wrong path would show.
 
 secret_value() { bk -n "$1" get secret "$2" -o "jsonpath={.data.$3}" | base64 -d; }
 [ "$(secret_value capnico-system nico-credentials token)" = "${NICO_TOKEN_VALUE}" ] ||
   fail "the capnico-system/nico-credentials Secret does not hold the token the environment named"
-[ "$(secret_value "${CONTROLLER_NAMESPACE}" "${TENANT_SECRET}" user)" = "${NODE_USER_VALUE}" ] ||
-  fail "the ${TENANT_SECRET} Secret does not hold the node user the environment named"
-[ "$(secret_value "${CONTROLLER_NAMESPACE}" "${TENANT_SECRET}" password)" = "${NODE_PASSWORD_VALUE}" ] ||
-  fail "the ${TENANT_SECRET} Secret does not hold the node password the environment named"
-log "PASS: the NICo token and node login Secrets hold the values the environment named"
+log "PASS: the NICo token Secret holds the value the environment named"
 
 pod_logs="${SIM_STATE_DIR}/pod-logs.txt"
 : >"${pod_logs}"
@@ -802,13 +805,11 @@ for ns in "${CONTROLLER_NAMESPACE}" capnico-system; do
 done
 [ -s "${pod_logs}" ] || fail "collected no controller or CAPNICo logs to check for credentials"
 for leak_file in "${BOOTSTRAP_LOG}" "${pod_logs}"; do
-  for secret in "${NICO_TOKEN_VALUE}" "${NODE_PASSWORD_VALUE}"; do
-    if grep -qF -- "${secret}" "${leak_file}"; then
-      fail "a credential reached $(basename "${leak_file}")"
-    fi
-  done
+  if grep -qF -- "${NICO_TOKEN_VALUE}" "${leak_file}"; then
+    fail "the NICo token reached $(basename "${leak_file}")"
+  fi
 done
-log "PASS: neither the NICo token nor the node password is in what nvkectl, the controller or CAPNICo logged"
+log "PASS: the NICo token is not in what nvkectl, the controller or CAPNICo logged"
 
 # ── Stage 7: a second bootstrap is refused while the first site answers ────
 #

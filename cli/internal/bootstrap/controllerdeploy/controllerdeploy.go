@@ -70,11 +70,6 @@ const (
 	// values and so never pins another name, which is why this stays a constant.
 	tenantSecretsNamespace = "nvke-system"
 
-	// dgxcTenantSecret is the Secret holding the tenant node login, named by
-	// the chart's secrets.dgxcTenantCredSecretName. It matches the name the
-	// deploy path's 35-dgxc-tenant-credentials template renders.
-	dgxcTenantSecret = "dgxc-tenant-credentials"
-
 	postgresReleaseName  = "postgres"
 	temporalReleaseName  = "temporal"
 	spireCRDsReleaseName = "spire-crds"
@@ -318,17 +313,6 @@ type Config struct {
 	// with NicoInfrastructure. Bootstrap NICo only; not the tenant-cluster NICo.
 	CAPNICo CAPNICoAccess
 
-	// DGXCTenant is the login the controller renders into the cloud-init of
-	// every node CAPNICo creates. Required with NicoInfrastructure: the
-	// controller refuses to render user data without it.
-	DGXCTenant TenantLogin
-
-	// ReleasesPath is a file or directory of MachineImage and ClusterRelease
-	// manifests applied to the cluster once the controller's CRDs exist. The
-	// controller resolves the control plane's release from them when it
-	// creates the first node. Required with NicoInfrastructure.
-	ReleasesPath string
-
 	// CAPNICoImage, when set, replaces the image the embedded CAPNICo manifest
 	// names, as repository@sha256:digest. It is the capnico-controller artifact
 	// of an NVKR release, so a bootstrap runs the bytes the release published
@@ -501,14 +485,6 @@ func (e *Engine) Deploy(ctx context.Context, kubeconfigPath string, cfg Config) 
 			"nodes created by CAPNICo read the SPIRE server's address from their userdata, " +
 			"and the in-cluster name does not reach them")
 	}
-	if cfg.NicoInfrastructure && (cfg.DGXCTenant.User == "" || cfg.DGXCTenant.Password == "") {
-		return errors.New("controllerdeploy: Config.DGXCTenant is required with NicoInfrastructure; " +
-			"the controller refuses to render a node's user data without DGXC_TENANT_USER and DGXC_TENANT_PASSWORD")
-	}
-	if cfg.NicoInfrastructure && cfg.ReleasesPath == "" {
-		return errors.New("controllerdeploy: Config.ReleasesPath is required with NicoInfrastructure; " +
-			"the controller cannot resolve the control plane's release without the release manifests")
-	}
 	if cfg.ProvisionedProviderImage == "" && !cfg.NicoInfrastructure {
 		return errors.New("controllerdeploy: Config.ProvisionedProviderImage is required; the CAPI " +
 			"objects the NVKE controller writes for a site cluster go unreconciled without it " +
@@ -544,10 +520,9 @@ func (e *Engine) Deploy(ctx context.Context, kubeconfigPath string, cfg Config) 
 		}
 	}
 	redact.RegisterSecret(password)
-	// The NICo token and the node password reach the cluster only as Secrets,
-	// but a pod that logged one would otherwise carry it into the diagnostics.
+	// The NICo token reaches the cluster only as a Secret, but a pod that
+	// logged it would otherwise carry it into the diagnostics.
 	redact.RegisterSecret(cfg.CAPNICo.Token)
-	redact.RegisterSecret(cfg.DGXCTenant.Password)
 
 	helmTimeout := cfg.HelmTimeout
 	if helmTimeout <= 0 {
@@ -719,14 +694,6 @@ func (e *Engine) Deploy(ctx context.Context, kubeconfigPath string, cfg Config) 
 		defer cleanup()
 	}
 
-	// The Secret has to exist before the controller's pod does: the chart wires
-	// DGXC_TENANT_USER and DGXC_TENANT_PASSWORD from it only when told its name.
-	if cfg.NicoInfrastructure {
-		if err := e.applyTenantCredentials(ctx, kubeconfigPath, cfg.DGXCTenant); err != nil {
-			return err
-		}
-	}
-
 	// tag and digest are always set, empty when unused: the chart reads an
 	// empty tag as "use appVersion" and an empty digest as "pull by tag".
 	imageRepo, imageTag, imageDigest := splitImageRef(cfg.CWEImage)
@@ -778,9 +745,6 @@ func (e *Engine) Deploy(ctx context.Context, kubeconfigPath string, cfg Config) 
 	// Removed as soon as helm returns; the defer covers an early return or a panic.
 	defer removeEnvValuesFile()
 	cweArgs = append(cweArgs, envArgs...)
-	if cfg.NicoInfrastructure {
-		cweArgs = append(cweArgs, "--set-string", "secrets.dgxcTenantCredSecretName="+dgxcTenantSecret)
-	}
 	cweArgs = append(cweArgs, "--wait", "--timeout", helmTimeout.String())
 	if oidcValues != "" {
 		cweArgs = append(cweArgs, "--values", oidcValues)
@@ -791,66 +755,9 @@ func (e *Engine) Deploy(ctx context.Context, kubeconfigPath string, cfg Config) 
 		return fmt.Errorf("controllerdeploy: installing the controller: %w", err)
 	}
 
-	// The chart installed the release CRDs, so the manifests can be applied now,
-	// before the site cluster is created.
-	if cfg.NicoInfrastructure {
-		if err := e.applyReleases(ctx, kubeconfigPath, cfg.ReleasesPath); err != nil {
-			return err
-		}
-	}
-
 	// The API has to be reachable from the host that ran this command: it is
 	// what creates the cluster next. See Config.CWEPort.
 	return e.publishCWEExternally(ctx, kubeconfigPath, cwePort)
-}
-
-// TenantLogin is the user and password the controller renders into the
-// cloud-init of the nodes it creates.
-type TenantLogin struct {
-	User     string
-	Password string
-}
-
-// applyTenantCredentials applies the Secret secrets.dgxcTenantCredSecretName
-// names, with the keys the chart reads (user and password), in the controller's
-// namespace. It goes through a 0600 file, not the command line, as the NICo
-// credentials do.
-func (e *Engine) applyTenantCredentials(ctx context.Context, kubeconfigPath string, login TenantLogin) error {
-	body, err := json.Marshal(map[string]any{
-		"apiVersion": "v1", "kind": "List",
-		"items": []any{
-			map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": cweNamespace}},
-			map[string]any{
-				"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
-				"metadata":   map[string]any{"name": dgxcTenantSecret, "namespace": cweNamespace},
-				"stringData": map[string]string{"user": login.User, "password": login.Password},
-			},
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("controllerdeploy: encoding the tenant credentials: %w", err)
-	}
-	file, cleanup, err := writeTempFile("nvkectl-tenant-credentials-*.json", body)
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	e.log.Info("applying the tenant node credentials", "namespace", cweNamespace, "secret", dgxcTenantSecret)
-	if err := e.kubectl(kubeconfigPath).ApplyServerSide(ctx, file); err != nil {
-		return fmt.Errorf("controllerdeploy: applying the tenant credentials: %w", err)
-	}
-	return nil
-}
-
-// applyReleases applies the MachineImage and ClusterRelease manifests at path,
-// a file or a directory, so the controller can resolve an release from them.
-func (e *Engine) applyReleases(ctx context.Context, kubeconfigPath, path string) error {
-	e.log.Info("applying the release manifests", "path", path)
-	if err := e.kubectl(kubeconfigPath).ApplyServerSide(ctx, path); err != nil {
-		return fmt.Errorf("controllerdeploy: applying the release manifests at %s: %w", path, err)
-	}
-	return nil
 }
 
 // ProfilesImageEnv names the environment variable that sets Config.ProfilesImage.

@@ -215,24 +215,21 @@ func nicoTestConfig(t *testing.T) Config {
 		APIName:  "forge",
 		Token:    "example-nico-token",
 	}
-	cfg.DGXCTenant = TenantLogin{User: "example-tenant", Password: "example-tenant-password"}
-	cfg.ReleasesPath = "/srv/releases"
 	cfg.SPIREExternalAddress = "192.0.2.10"
 	return cfg
 }
 
-// TestDeploy_RegistersTheNicoSecretsForRedaction: the NICo token and the node
-// password are masked in diagnostics, as the Postgres password is.
-func TestDeploy_RegistersTheNicoSecretsForRedaction(t *testing.T) {
-	const token, password = "redact-me-nico-token-7f3a", "redact-me-node-password-7f3a"
+// TestDeploy_RegistersTheNicoTokenForRedaction: the NICo token is masked in
+// diagnostics, as the Postgres password is.
+func TestDeploy_RegistersTheNicoTokenForRedaction(t *testing.T) {
+	const token = "redact-me-nico-token-7f3a"
 	cfg := nicoTestConfig(t)
 	cfg.CAPNICo.Token = token
-	cfg.DGXCTenant.Password = password
 	if err := New(&fakeRunner{}, nil).Deploy(context.Background(), "/tmp/kubeconfig", cfg); err != nil {
 		t.Fatalf("Deploy: %v", err)
 	}
-	if got := redact.Text("log: " + token + " " + password); strings.Contains(got, token) || strings.Contains(got, password) {
-		t.Errorf("redact.Text = %q; want both secrets masked", got)
+	if got := redact.Text("log: " + token); strings.Contains(got, token) {
+		t.Errorf("redact.Text = %q; want the token masked", got)
 	}
 }
 
@@ -281,67 +278,6 @@ func TestDeploy_CWEAcceptsTheProviderPayloadTheBootstrapSends(t *testing.T) {
 				if !strings.Contains(args, want) {
 					t.Errorf("controller install args do not contain %q", want)
 				}
-			}
-		})
-	}
-}
-
-// TestDeploy_NicoGivesTheControllerTheTenantLoginAndReleases: the controller
-// refuses to render a node's user data without DGXC_TENANT_USER and
-// DGXC_TENANT_PASSWORD, and cannot resolve the release without the release
-// manifests. So in nico mode the Secret exists before the controller installs,
-// the chart is told its name, the releases are applied after the chart, and none
-// of it is true in provisioned mode.
-func TestDeploy_NicoGivesTheControllerTheTenantLoginAndReleases(t *testing.T) {
-	runner := &fakeRunner{}
-	if err := New(runner, nil).Deploy(context.Background(), "/tmp/kubeconfig", nicoTestConfig(t)); err != nil {
-		t.Fatalf("Deploy: %v", err)
-	}
-
-	cwe := callIndex(runner, "upgrade --install "+cweReleaseName)
-	if cwe < 0 || !strings.Contains(joinArgs(runner.calls[cwe].args), "secrets.dgxcTenantCredSecretName="+dgxcTenantSecret) {
-		t.Fatalf("the controller install does not name the tenant credential Secret; call %d", cwe)
-	}
-	secret := callIndex(runner, "nvkectl-tenant-credentials-")
-	releases := callIndex(runner, "-f /srv/releases")
-	if secret < 0 || secret > cwe {
-		t.Errorf("want the tenant Secret (%d) applied before the controller (%d)", secret, cwe)
-	}
-	if releases < 0 || releases < cwe {
-		t.Errorf("want the release manifests (%d) applied after the controller chart (%d)", releases, cwe)
-	}
-	for _, call := range runner.calls {
-		if args := joinArgs(call.args); strings.Contains(args, "example-tenant-password") {
-			t.Errorf("the tenant password is on a command line: %q", args)
-		}
-	}
-
-	provisioned := &fakeRunner{}
-	if err := New(provisioned, nil).Deploy(context.Background(), "/tmp/kubeconfig", testConfig(t)); err != nil {
-		t.Fatalf("Deploy: %v", err)
-	}
-	if got := callIndex(provisioned, "dgxcTenantCredSecretName"); got >= 0 {
-		t.Errorf("provisioned mode named a tenant credential Secret (call %d)", got)
-	}
-}
-
-// TestDeploy_NicoRefusesWithoutTheTenantLoginOrReleases: a nico Deploy that
-// would only fail at the first node, minutes later, fails at once.
-func TestDeploy_NicoRefusesWithoutTheTenantLoginOrReleases(t *testing.T) {
-	for name, tt := range map[string]struct {
-		mutate  func(*Config)
-		wantErr string
-	}{
-		"no tenant user":     {func(c *Config) { c.DGXCTenant.User = "" }, "Config.DGXCTenant"},
-		"no tenant password": {func(c *Config) { c.DGXCTenant.Password = "" }, "Config.DGXCTenant"},
-		"no releases":        {func(c *Config) { c.ReleasesPath = "" }, "Config.ReleasesPath"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			cfg := nicoTestConfig(t)
-			tt.mutate(&cfg)
-			err := New(&fakeRunner{}, nil).Deploy(context.Background(), "/tmp/kubeconfig", cfg)
-			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-				t.Fatalf("Deploy error = %v, want it to contain %q", err, tt.wantErr)
 			}
 		})
 	}

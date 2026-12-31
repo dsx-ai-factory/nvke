@@ -265,9 +265,8 @@ running the bootstrap. With `provisioned`, each node's `spire-agent` dials the
 SPIRE address it was given when the node was provisioned, so that address has to
 be a floating VIP the operator points at the bootstrap machine for the duration
 of the run; see [Your First Cluster](../docs/first-cluster.md#real-site). With
-`nico`, the nodes dial `spire.externalAddress`, which the controller passes to
-the user data template of the `ClusterRelease` they boot; that template has to
-write it (see [SPIRE with NICo nodes](docs/sitespec.md#spire-with-nico-nodes)). With `provisioned` and no thumbprints, or with
+`nico`, the nodes dial `spire.externalAddress`, which the NVKE controller
+writes into the SPIRE agent's configuration in each node's user data (see [SPIRE with NICo nodes](docs/sitespec.md#spire-with-nico-nodes)). With `provisioned` and no thumbprints, or with
 `--disable-mtls`, nothing is published.
 
 | Variable | Default | Purpose |
@@ -309,7 +308,6 @@ through `KIND_EXPERIMENTAL_PROVIDER=nerdctl`, which `nvkectl` sets itself.
 | `NVKECTL_BOOTSTRAP_DOCKERHUB_MIRROR` | unset | Registry mirror the ephemeral cluster pulls Docker Hub images through |
 | `NVKECTL_INFRA_PROVIDER` | `provisioned` | Overrides the site spec's `infra.provider`: `provisioned` takes the control-plane hosts from `cluster.nodes`, `nico` has CAPNICo allocate them from `infra.nico`. A value left exported in the shell switches every run. |
 | `NVKECTL_NICO_CREDENTIALS` | unset | Path to the file holding the NICo API token, read on the bootstrap host. Required with `infra.provider: nico` by `bootstrap site` and `validate sitespec --bootstrap-only`; the token is not in the site spec. A bare token is supported; a file with `tokenURL`, `clientID` and `clientSecret` is recognised and refused, because CAPNICo's Secret takes only a bearer token. |
-| `NVKECTL_NODE_USER`, `NVKECTL_NODE_PASSWORD` | unset | The login rendered into the cloud-init of every node CAPNICo creates. Required with `infra.provider: nico` by `bootstrap site` and `validate sitespec --bootstrap-only`; the stack install reads the same variables. |
 | `NVKECTL_NICO_ALLOW_INSECURE_ENDPOINT` | unset | Set to `1` to let `infra.nico.remote.endpoint` be an http URL. The bootstrap sends the NICo token there, so without it `bootstrap site` and `validate sitespec --bootstrap-only` require https; it is for a local or simulated NICo. |
 | `NVKECTL_BOOTSTRAP_CLUSTER_TIMEOUT` | `30m` | How long to wait for the site cluster to finish provisioning (`--timeout`) |
 | `NVKECTL_NVKE_CONTROLLER_IMAGE` | `nke-controller:latest` | Controller image to deploy. A reference without a registry is side-loaded from the local image store; `make -C cli images` builds the default with nerdctl. A reference with a registry host is pulled with `nerdctl pull` when it is not already in containerd's image store, then loaded into the ephemeral cluster; log in to the registry first (`nerdctl login`). One pinned by a multi-platform index digest is pulled for every platform the index lists, because kind imports them all. For Docker Hub, write `docker.io/<org>/<name>`. `--nvke-controller-image` overrides it for one run. |

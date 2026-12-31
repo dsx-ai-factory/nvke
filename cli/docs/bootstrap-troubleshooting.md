@@ -191,8 +191,7 @@ headers, typically a token, in the controller's Deployment and Helm release, so
 delete it when you are done.
 
 With `infra.provider: nico`, the kept cluster also holds the
-NICo token and the tenant password as Secrets (`nico-credentials` in
-`capnico-system`, `dgxc-tenant-credentials` in `nvke-controller`), so delete it
+NICo token as a Secret (`nico-credentials` in `capnico-system`), so delete it
 when you are done. After a failure past site cluster creation but before every
 control-plane node joined, it also holds the machines for the NICo instances
 CAPNICo allocated, and those must be released before the cluster is deleted: see
@@ -229,9 +228,8 @@ With `infra.provider: nico`, after a failure past the point where the site
 cluster was created and before every control-plane node joined, the retained
 cluster also holds the Cluster API machines
 for the NICo instances CAPNICo allocated. Deleting a Kind cluster runs no finalizers, so deleting it
-now leaves those instances allocated and unmanaged, with the tenant login in
-their user data, and nothing in NICo or in a re-run will find them. Release them
-first, by deleting the site cluster through the retained cluster's controller,
+now leaves those instances allocated and unmanaged, and nothing in NICo or in a
+re-run will find them. Release them first, by deleting the site cluster through the retained cluster's controller,
 which deletes each node's machine and so releases its instance:
 
 ```bash

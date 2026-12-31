@@ -193,13 +193,11 @@ every NVKECTL_* variable.
 Every node becomes a control-plane node. Once the cluster is up, the
 control-plane NoSchedule taint is removed from each node so workloads can run.
 
-With nico, infra.nico names the NICo and the MachineImage and ClusterRelease
-manifests the controller needs; the NICo token is read from the file the
-NVKECTL_NICO_CREDENTIALS variable names; the login rendered into every node
-comes from NVKECTL_NODE_USER and NVKECTL_NODE_PASSWORD; and
-spire.externalAddress is required unless --disable-mtls is set. The nodes'
-names and addresses are not printed; read them with "kubectl get nodes -o wide"
-on the finished cluster.
+With nico, infra.nico names the NICo and what its control-plane machines boot;
+the NICo token is read from the file the NVKECTL_NICO_CREDENTIALS variable
+names; and spire.externalAddress is required unless --disable-mtls is set.
+The nodes' names and addresses are not printed; read them with "kubectl get
+nodes -o wide" on the finished cluster.
 
 See the bundled examples/sitespec.yaml and docs/sitespec.md for the
 site spec file format.`,
@@ -965,13 +963,13 @@ func siteKubeconfigPath(clusterName string, opts *bootstrapSiteOptions) string {
 
 // nicoReleaseSteps says how to release the NICo instances CAPNICo allocated for
 // the site cluster. Deleting the bootstrap Kind cluster does not: it runs no
-// finalizers, so the instances stay allocated and unmanaged, with the tenant
-// login in their user data, and every re-run allocates another set. Deleting
-// the site cluster through the bootstrap cluster's controller deletes each
-// node's Cluster API machine, which releases its instance.
+// finalizers, so the instances stay allocated and unmanaged, and every re-run
+// allocates another set. Deleting the site cluster through the bootstrap
+// cluster's controller deletes each node's Cluster API machine, which releases
+// its instance.
 func nicoReleaseSteps(siteCluster, bootstrapCluster, kubeconfig string, port int32) string {
 	return fmt.Sprintf("release the NICo instances CAPNICo allocated first, because deleting the bootstrap cluster does not "+
-		"(it leaves them allocated and unmanaged, with the tenant login in their user data): point nvkectl at this "+
+		"(it leaves them allocated and unmanaged): point nvkectl at this "+
 		"cluster's controller with %s, run "+
 		"`nvkectl delete cluster %s`, and wait until `nvkectl get clusters` no longer lists it; set-site made %s the "+
 		"active site, so switch back afterwards with `nvkectl config use-site <name>`",
@@ -985,7 +983,7 @@ func nicoReleaseSteps(siteCluster, bootstrapCluster, kubeconfig string, port int
 func nicoUnconfirmedSteps(siteCluster, bootstrapCluster, kubeconfig string, port int32) string {
 	return fmt.Sprintf("point nvkectl at this cluster's controller with %s and run `nvkectl get clusters`; if it lists %s, "+
 		"release the NICo instances CAPNICo may be allocating for it, because deleting the bootstrap cluster does not "+
-		"(it leaves them allocated and unmanaged, with the tenant login in their user data): run `nvkectl delete cluster %s` "+
+		"(it leaves them allocated and unmanaged): run `nvkectl delete cluster %s` "+
 		"and wait until `nvkectl get clusters` no longer lists it; set-site made %s the active site, so switch back "+
 		"afterwards with `nvkectl config use-site <name>`",
 		nicoSetSiteCommand(bootstrapCluster, kubeconfig, port), siteCluster, siteCluster, bootstrapCluster)
@@ -1245,14 +1243,6 @@ func cweDeployConfig(inv *sitespec.SiteSpec, clusterName string, disableMTLS boo
 		return cfg, err
 	}
 	cfg.CAPNICo = access
-	if inv.IsNico() {
-		user, password, err := sitespec.NodeLoginFromEnv()
-		if err != nil {
-			return cfg, err
-		}
-		cfg.DGXCTenant = controllerdeploy.TenantLogin{User: user, Password: password}
-		cfg.ReleasesPath = inv.ResolvePath(inv.Infra.Nico.Releases)
-	}
 	cfg.SPIREExternalAddress = inv.Spire.ExternalAddress
 	// CAPNICo comes from its own manifest, so the provisioned provider's image is not used.
 	if cfg.ProvisionedProviderImage == "" && !cfg.NicoInfrastructure {
