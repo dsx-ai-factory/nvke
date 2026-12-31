@@ -35,6 +35,10 @@
 # The disks are read, never changed. libguestfs, as extract-image-sbom.sh uses
 # it, needs no root and walks LVM and LUKS itself. The FDE variant needs
 # LUKS_PASSPHRASE, the build's placeholder passphrase.
+#
+# Nothing runs the image's own programs: the shell commands below run in the
+# libguestfs appliance (debug sh), on the guest mounted at /sysroot, so an
+# amd64 image compares on an arm64 host and the other way round.
 
 set -euo pipefail
 
@@ -51,7 +55,7 @@ LUKS_PASSPHRASE="${LUKS_PASSPHRASE:-}"
 
 export LIBGUESTFS_BACKEND="${LIBGUESTFS_BACKEND:-direct}"
 
-for tool in guestfish diff tar awk sort; do
+for tool in guestfish lsinitramfs base64 diff tar awk sort; do
   command -v "${tool}" >/dev/null || {
     echo "compare-images: ${tool} is not on PATH" >&2
     exit 1
@@ -83,9 +87,16 @@ trap cleanup EXIT
 
 gf() { guestfish --remote -- "$@"; }
 
-# Directories whose files belong to the system. /var holds state, and /home, /root
-# and /tmp hold what the build left behind, none of which the cutover touches.
-SYSTEM_DIRS="/usr /etc /opt /lib /bin /sbin /boot"
+# appliance_sh runs a shell command in the appliance, from the guest's root. A
+# relative path resolves inside the guest; an absolute symlink does not, but both
+# images are read the same way. guestfish splits debug's arguments on its own
+# quoting rules, so the command goes as base64.
+appliance_sh() { gf debug sh "echo $(printf 'cd /sysroot && %s' "$1" | base64 | tr -d '\n') | base64 -d | sh"; }
+
+# Directories whose files belong to the system, relative to the guest's root.
+# /var holds state, and /home, /root and /tmp hold what the build left behind,
+# none of which the cutover touches.
+SYSTEM_DIRS="usr etc opt lib bin sbin boot"
 
 # The files unique to each machine or to each bake: the machine id, the SSH host
 # keys, and what cloud-init writes about the instance.
@@ -199,8 +210,8 @@ extract() {
 
   # units: what is enabled, as the links under /etc/systemd/system, and which
   # units exist. A masked unit is a link to /dev/null.
-  gf sh "find /etc/systemd/system -type l -printf '%p -> %l\n'" | LC_ALL=C sort >"${dir}/unit-links"
-  gf sh "find /usr/lib/systemd/system /etc/systemd/system -maxdepth 1 \( -type f -o -type l \) -printf '%f\n'" |
+  appliance_sh "find etc/systemd/system -type l -printf '/%p -> %l\n'" | LC_ALL=C sort >"${dir}/unit-links"
+  appliance_sh "find usr/lib/systemd/system etc/systemd/system -maxdepth 1 \( -type f -o -type l \) -printf '%f\n'" |
     LC_ALL=C sort -u >"${dir}/unit-files"
 
   # boot: the grub defaults, and the kernel command lines grub will start.
@@ -223,19 +234,22 @@ extract() {
   while read -r initrd; do
     [[ -n "${initrd}" ]] || continue
     echo "== ${initrd}" | sed "s/${kver}/KVER/g" >>"${dir}/initramfs"
-    # An initramfs is a cpio archive, possibly after an early one; initrd-list
-    # reads the main one.
-    gf initrd-list "${initrd}" | sed "s/${kver}/KVER/g" | LC_ALL=C sort >>"${dir}/initramfs"
+    # Ubuntu's initramfs starts with an uncompressed early cpio archive, which
+    # initrd-list cannot read; lsinitramfs lists every archive in it.
+    gf download "${initrd}" "${WORK}/initrd"
+    lsinitramfs "${WORK}/initrd" | sed "s/${kver}/KVER/g" | LC_ALL=C sort >>"${dir}/initramfs"
+    rm -f "${WORK}/initrd"
   done < <(gf glob-expand '/boot/initrd.img-*' 2>/dev/null || true)
 
   # owned: files whose md5 differs from the one their package recorded. The
-  # command runs in the guest, so it reads the files in place.
-  gf sh "cd / && for f in /var/lib/dpkg/info/*.md5sums; do pkg=\${f##*/}; pkg=\${pkg%.md5sums}; md5sum -c --quiet \"\$f\" 2>/dev/null | sed \"s|^|\${pkg}: |\"; done" |
+  # md5sums paths are relative, so they resolve from the guest's root.
+  appliance_sh "for f in var/lib/dpkg/info/*.md5sums; do pkg=\${f##*/}; pkg=\${pkg%.md5sums}; md5sum -c --quiet \"\$f\" 2>/dev/null | sed \"s|^|\${pkg}: |\"; done" |
     sed "s/${kver}/KVER/g" | LC_ALL=C sort >"${dir}/owned"
 
-  # unowned: files no package lists.
-  # shellcheck disable=SC2016 # The guest's shell expands these.
-  gf sh 'bash -c '"'"'comm -23 <(find '"${SYSTEM_DIRS}"' -xdev \( -type f -o -type l \) | sort) <(cat /var/lib/dpkg/info/*.list | sort -u)'"'" |
+  # unowned: files no package lists. find prints them as the .list files do,
+  # from /.
+  # shellcheck disable=SC2016 # The appliance's shell expands these.
+  appliance_sh 'bash -c '"'"'comm -23 <(find '"${SYSTEM_DIRS}"' -xdev \( -type f -o -type l \) -printf "/%p\n" | LC_ALL=C sort) <(cat var/lib/dpkg/info/*.list | LC_ALL=C sort -u)'"'" |
     sed "s/${kver}/KVER/g" | LC_ALL=C sort >"${dir}/unowned"
 
   gf umount-all >/dev/null 2>&1 || true

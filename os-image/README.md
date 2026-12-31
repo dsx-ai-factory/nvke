@@ -143,7 +143,8 @@ comparison below; the pull request that did it links the results.
 is that comparison: bake one commit twice at the lock's snapshot, switch off
 and on (`dry_run=true`, `ubuntu_source=snapshot`), then run it on each pair of
 images. It reads both with libguestfs, as `extract-image-sbom.sh` does (the FDE
-variant needs `LUKS_PASSPHRASE`), and writes a diff per section into
+variant needs `LUKS_PASSPHRASE`), on a Linux host of either architecture: it
+never runs the image's own programs. It writes a diff per section into
 `<out-dir>`: the installed packages, `/etc` (less `machine-id`, SSH host keys and
 the like), unit enablement, the grub defaults and `linux` lines, each
 initramfs's file list, package-owned files that no longer match their md5sums,
