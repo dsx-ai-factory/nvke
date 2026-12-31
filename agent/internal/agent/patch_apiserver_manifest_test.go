@@ -353,6 +353,16 @@ func TestPatchAPIServerManifest_RequestValidation(t *testing.T) {
 			"duplicate path",
 		},
 		{
+			// Cleaned paths are compared, so a spelling difference does not hide
+			// the conflict.
+			"same path in files and remove_files",
+			&pb.PatchAPIServerManifestRequest{
+				Files:       []*pb.File{{Path: "/etc/kubernetes/oidc/conflict.yaml", Content: []byte{}, Mode: 0o600, Owner: "root:root"}},
+				RemoveFiles: []string{"/etc/kubernetes/oidc/../oidc/conflict.yaml"},
+			},
+			"also in files",
+		},
+		{
 			"flag name with leading dashes",
 			&pb.PatchAPIServerManifestRequest{FlagOps: []*pb.FlagOp{{Op: &pb.FlagOp_Set{Set: &pb.SetFlag{Name: "--foo", Value: "1"}}}}},
 			"leading dashes",
