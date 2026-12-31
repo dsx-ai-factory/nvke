@@ -48,21 +48,36 @@ type Step struct {
 // run creates them: the shell registered them as resources appeared and the
 // EXIT trap walked the list backwards.
 type Builder struct {
-	cfg      Config
-	steps    []Step
-	teardown bool
-	log      Logf
+	cfg       Config
+	steps     []Step
+	always    []Step
+	teardown  bool
+	runAlways bool
+	log       Logf
 }
 
 // New returns a Builder for cfg with teardown enabled and logging discarded.
 func New(cfg Config) *Builder {
-	return &Builder{cfg: cfg, teardown: true, log: func(string, ...any) {}}
+	return &Builder{cfg: cfg, teardown: true, runAlways: true, log: func(string, ...any) {}}
 }
 
 // WithTeardown decides whether the plan removes anything. False keeps the run's
-// containers, clusters, network state and scratch files for inspection.
+// containers, clusters, network state and scratch files for inspection. It does
+// not reach the always-run steps, which is what keeps credential material from
+// surviving a kept run; WithDryRun is what suppresses those too.
 func (b *Builder) WithTeardown(on bool) *Builder {
 	b.teardown = on
+	return b
+}
+
+// WithDryRun removes nothing at all, the always-run steps included, and names
+// everything it would have done. A kept run is not a dry run: it still has to
+// delete the credentials it generated.
+func (b *Builder) WithDryRun(on bool) *Builder {
+	if on {
+		b.teardown = false
+	}
+	b.runAlways = !on
 	return b
 }
 
@@ -81,6 +96,14 @@ func (b *Builder) WithStep(step Step) *Builder {
 	return b
 }
 
+// WithAlwaysStep appends a step that runs whether or not the plan tears down.
+// It is for what must not survive a kept run, which is credential material and
+// nothing else: everything a kept cluster is inspected through has to stay.
+func (b *Builder) WithAlwaysStep(step Step) *Builder {
+	b.always = append(b.always, step)
+	return b
+}
+
 // WithDefaults adds the steps that undo a run.sh run, in the order the EXIT
 // trap ran them: nico-sim and its workers, the host network state, the
 // bootstrap cluster, the BGP speaker, the node containers, then the scratch
@@ -95,6 +118,9 @@ func (b *Builder) WithDefaults() *Builder {
 	b.maybe(cfg.BGPContainer != "", removeContainer(cfg.BGPContainer, cfg.ControlPlaneVIP))
 	b.maybe(true, stopSubstrate(cfg.Substrate))
 	b.maybe(len(cfg.ScratchFiles)+len(cfg.ScratchDirs) > 0, removeScratch(cfg.ScratchFiles, cfg.ScratchDirs))
+	if len(cfg.SecretFiles)+len(cfg.SecretDirs) > 0 {
+		b.WithAlwaysStep(removeSecrets(cfg.SecretFiles, cfg.SecretDirs))
+	}
 	return b
 }
 
@@ -108,20 +134,28 @@ func (b *Builder) maybe(when bool, step Step) {
 func (b *Builder) Build() *Plan {
 	steps := make([]Step, len(b.steps))
 	copy(steps, b.steps)
-	return &Plan{steps: steps, teardown: b.teardown, log: b.log}
+	always := make([]Step, len(b.always))
+	copy(always, b.always)
+	return &Plan{steps: steps, always: always, teardown: b.teardown, runAlways: b.runAlways, log: b.log}
 }
 
 // Plan is a built, immutable sequence of cleanup steps.
 type Plan struct {
-	steps    []Step
-	teardown bool
-	log      Logf
+	steps     []Step
+	always    []Step
+	teardown  bool
+	runAlways bool
+	log       Logf
 }
 
-// Steps names the plan's steps, in the order Run executes them.
+// Steps names the plan's steps, in the order Run executes them. The
+// always-run steps come last, because that is when Run reaches them.
 func (p *Plan) Steps() []string {
-	names := make([]string, 0, len(p.steps))
+	names := make([]string, 0, len(p.steps)+len(p.always))
 	for _, s := range p.steps {
+		names = append(names, s.Name)
+	}
+	for _, s := range p.always {
 		names = append(names, s.Name)
 	}
 	return names
@@ -133,19 +167,29 @@ func (p *Plan) Steps() []string {
 // the shell this replaces ignored every teardown failure, and the command in
 // cmd/teardown still does.
 //
-// With teardown disabled Run removes nothing and names the steps it skipped.
-// It inspects nothing to do so, so the list is what would have been attempted,
-// not what is on the host.
+// With teardown disabled Run skips the ordinary steps and names them. It
+// inspects nothing to do so, so the list is what would have been attempted,
+// not what is on the host. The always-run steps execute either way.
 func (p *Plan) Run(ctx context.Context) error {
-	if !p.teardown {
+	var errs []error
+	if p.teardown {
+		for _, s := range p.steps {
+			if err := s.Run(ctx, p.log); err != nil {
+				p.log("teardown: %s failed: %v", s.Name, err)
+				errs = append(errs, fmt.Errorf("%s: %w", s.Name, err))
+			}
+		}
+	} else {
 		p.log("teardown: disabled — skipping %d step(s), removing nothing", len(p.steps))
 		for _, s := range p.steps {
 			p.log("teardown:   would remove, if present: %s", s.Name)
 		}
-		return nil
 	}
-	var errs []error
-	for _, s := range p.steps {
+	for _, s := range p.always {
+		if !p.runAlways {
+			p.log("teardown:   would remove, if present: %s", s.Name)
+			continue
+		}
 		if err := s.Run(ctx, p.log); err != nil {
 			p.log("teardown: %s failed: %v", s.Name, err)
 			errs = append(errs, fmt.Errorf("%s: %w", s.Name, err))

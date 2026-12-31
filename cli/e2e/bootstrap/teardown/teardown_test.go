@@ -311,26 +311,99 @@ func TestForwardAcceptRules(t *testing.T) {
 	}
 }
 
-// TestDefaultConfigRemovesTheBootstrapLog pins the path whose staleness breaks
+// TestSuiteScratchRemovesTheBootstrapLog pins the path whose staleness breaks
 // the next run: run.sh greps the bootstrap log to decide its cluster is up, so
 // one left behind makes the next run attach to a cluster that does not exist.
-func TestDefaultConfigRemovesTheBootstrapLog(t *testing.T) {
-	cfg := DefaultConfig()
+// The manual sweep is what removes it; a run passes its own copy of the path.
+func TestSuiteScratchRemovesTheBootstrapLog(t *testing.T) {
+	cfg := DefaultConfig().WithSuiteScratch()
 
 	assert.Contains(t, cfg.ScratchFiles, "e2e/bootstrap/.bootstrap.log")
-	assert.Contains(t, cfg.ScratchFiles, "e2e/bootstrap/.bootstrap-known-secrets.json",
-		"generated credentials must not outlive a kept run either")
-	assert.Contains(t, plan(cfg).Steps(), "scratch files")
+	assert.Contains(t, cfg.SecretFiles, "e2e/bootstrap/.bootstrap-known-secrets.json",
+		"generated credentials must not outlive a kept run either, so they are a secret path")
+	steps := plan(cfg).Steps()
+	assert.Contains(t, steps, "scratch files")
+	assert.Contains(t, steps, "credential material")
 }
 
-// TestWithScratchKeepsTheSuiteDefaults covers a run adding its own temporary
-// paths: the fixed ones still go.
-func TestWithScratchKeepsTheSuiteDefaults(t *testing.T) {
+// TestWithScratchAddsOnlyWhatIsPassed covers a run naming its own temporary
+// paths. It must not also inherit the suite's: run.sh's exit would then delete
+// run-nico.sh's logs and the go-test log it has just told the reader to open.
+func TestWithScratchAddsOnlyWhatIsPassed(t *testing.T) {
 	cfg := DefaultConfig().WithScratch([]string{"/tmp/run-specific"}, []string{"/tmp/run-dir"})
 
-	assert.Contains(t, cfg.ScratchFiles, "e2e/bootstrap/.bootstrap.log")
-	assert.Contains(t, cfg.ScratchFiles, "/tmp/run-specific")
-	assert.Contains(t, cfg.ScratchDirs, "/tmp/run-dir")
+	assert.Equal(t, []string{"/tmp/run-specific"}, cfg.ScratchFiles)
+	assert.Equal(t, []string{"/tmp/run-dir"}, cfg.ScratchDirs)
+	assert.NotContains(t, cfg.ScratchFiles, "e2e/bootstrap/.bootstrap-go-test.log")
 }
 
 func plan(cfg Config) *Plan { return New(cfg).WithDefaults().Build() }
+
+// TestAlwaysStepsRunWhenTeardownIsDisabled is the credential case: a kept run
+// leaves a cluster to inspect, and must not leave the etcd key beside it.
+func TestAlwaysStepsRunWhenTeardownIsDisabled(t *testing.T) {
+	tests := []struct {
+		name          string
+		teardown      bool
+		wantOrdinary  bool
+		wantAlwaysRun bool
+	}{
+		{name: "teardown runs both", teardown: true, wantOrdinary: true, wantAlwaysRun: true},
+		{name: "keep runs only the always step", teardown: false, wantOrdinary: false, wantAlwaysRun: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var ordinary, always bool
+			plan := New(Config{}).
+				WithStep(Step{Name: "ordinary", Run: func(context.Context, Logf) error {
+					ordinary = true
+					return nil
+				}}).
+				WithAlwaysStep(Step{Name: "credential material", Run: func(context.Context, Logf) error {
+					always = true
+					return nil
+				}}).
+				WithTeardown(tt.teardown).
+				Build()
+
+			require.NoError(t, plan.Run(t.Context()))
+			assert.Equal(t, tt.wantOrdinary, ordinary, "ordinary step")
+			assert.Equal(t, tt.wantAlwaysRun, always, "always step")
+		})
+	}
+}
+
+// TestDryRunRemovesNothingAtAll separates the two non-removing modes. A kept
+// run still deletes credentials; a plan is a dry run and must not touch the
+// disk, or `make teardown-plan` would destroy the thing it was asked to
+// describe.
+func TestDryRunRemovesNothingAtAll(t *testing.T) {
+	var always bool
+	plan := New(Config{}).
+		WithAlwaysStep(Step{Name: "credential material", Run: func(context.Context, Logf) error {
+			always = true
+			return nil
+		}}).
+		WithDryRun(true).
+		Build()
+
+	require.NoError(t, plan.Run(t.Context()))
+	assert.False(t, always, "a dry run must not remove credential material")
+	assert.Contains(t, plan.Steps(), "credential material", "but it must still name it")
+}
+
+// TestAlwaysStepFailureIsReported keeps a failed secret removal visible: it is
+// the one teardown failure that is not merely untidy.
+func TestAlwaysStepFailureIsReported(t *testing.T) {
+	plan := New(Config{}).
+		WithAlwaysStep(Step{Name: "credential material", Run: func(context.Context, Logf) error {
+			return errors.New("permission denied")
+		}}).
+		WithTeardown(false).
+		Build()
+
+	err := plan.Run(t.Context())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "credential material")
+}

@@ -8,11 +8,14 @@
 //	teardown run     remove everything this run owns
 //	teardown plan    list the steps run would execute, and remove nothing
 //
+// NVKECTL_E2E_KEEP=1, or -keep, is not plan: it keeps the cluster and what
+// reaches it, and still removes the credential material the run generated.
+//
 // plan inspects nothing, so it reports what would be attempted rather than
 // what is present. It covers a run.sh run; run-nico.sh keeps its own EXIT trap.
 //
-// NVKECTL_E2E_KEEP=1 turns `run` into `plan`, so one variable keeps a finished
-// cluster and the kubeconfig that reaches it.
+// NVKECTL_E2E_KEEP=1 keeps a finished cluster and the kubeconfig that reaches
+// it, so one variable governs whether a run is inspectable afterwards.
 package main
 
 import (
@@ -28,10 +31,12 @@ import (
 
 func main() {
 	var (
-		files  = flag.String("scratch-files", "", "comma-separated files to remove last")
-		dirs   = flag.String("scratch-dirs", "", "comma-separated directories to remove last")
-		simPID = flag.String("sim-pidfile", "", "nico-sim PID file; its directory is a per-run temporary path")
-		keep   = flag.Bool("keep", os.Getenv("NVKECTL_E2E_KEEP") == "1", "remove nothing; list the steps that would run")
+		files       = flag.String("scratch-files", "", "comma-separated files to remove last")
+		dirs        = flag.String("scratch-dirs", "", "comma-separated directories to remove last")
+		secretFiles = flag.String("secret-files", "", "comma-separated files holding credential material; removed even with -keep")
+		secretDirs  = flag.String("secret-dirs", "", "comma-separated directories holding credential material; removed even with -keep")
+		simPID      = flag.String("sim-pidfile", "", "nico-sim PID file; its directory is a per-run temporary path")
+		keep        = flag.Bool("keep", os.Getenv("NVKECTL_E2E_KEEP") == "1", "remove nothing but credential material; list the steps that would run")
 	)
 	flag.Parse()
 
@@ -40,14 +45,32 @@ func main() {
 		flag.PrintDefaults()
 		os.Exit(2)
 	}
-	teardownEnabled := flag.Arg(0) == "run" && !*keep
+	dryRun := flag.Arg(0) == "plan"
+	teardownEnabled := !dryRun && !*keep
+
+	// The iptables and `ip` steps need root, and a container CLI reached over a
+	// root-owned socket does too. Without it those steps fail one by one and
+	// the command still exits 0, which reads as a clean host while the cluster
+	// and the rules are still there. Refuse up front instead.
+	if teardownEnabled && os.Geteuid() != 0 {
+		fmt.Fprintln(os.Stderr, "teardown run needs root for the iptables and `ip` steps; re-run under sudo, or use `plan`")
+		os.Exit(1)
+	}
 
 	logf := func(format string, args ...any) { slog.Info(fmt.Sprintf(format, args...)) }
-	cfg := teardown.DefaultConfig().WithScratch(split(*files), split(*dirs))
+	cfg := teardown.DefaultConfig().
+		WithScratch(split(*files), split(*dirs)).
+		WithSecrets(split(*secretFiles), split(*secretDirs))
+	// A run names the paths it owns. Given none, this is the manual sweep, so
+	// it takes the suite's fixed paths instead.
+	if cfg.ScratchFiles == nil && cfg.ScratchDirs == nil && cfg.SecretFiles == nil && cfg.SecretDirs == nil {
+		cfg = cfg.WithSuiteScratch()
+	}
 	cfg.SimPIDFile = *simPID
 	plan := teardown.New(cfg).
 		WithLogger(logf).
 		WithTeardown(teardownEnabled).
+		WithDryRun(dryRun).
 		WithDefaults().
 		Build()
 

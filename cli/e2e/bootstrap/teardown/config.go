@@ -39,9 +39,16 @@ type Config struct {
 	// and a host route for it.
 	ControlPlaneVIP string
 
-	// ScratchFiles and ScratchDirs are removed last.
+	// ScratchFiles and ScratchDirs are removed last, and only when the plan
+	// tears down: they are what a kept run is inspected through.
 	ScratchFiles []string
 	ScratchDirs  []string
+
+	// SecretFiles and SecretDirs hold credential material and are removed
+	// whether or not the plan tears down. Keeping a cluster to look at is not
+	// a reason to leave an etcd encryption key on the disk.
+	SecretFiles []string
+	SecretDirs  []string
 
 	// Substrate describes the fake node containers. Keep is ignored: whether
 	// anything is removed is the plan's decision, injected through
@@ -50,24 +57,29 @@ type Config struct {
 }
 
 // suiteScratchFiles are the suite's fixed scratch paths, relative to the cli
-// module, so `make -C cli teardown` leaves a clean slate rather than only
-// removing containers. A run passes its own temporary paths as well; removing
-// a path twice, or one that was never created, is not an error.
+// module. `make -C cli teardown` adds them so a manual sweep leaves a clean
+// slate rather than only removing containers.
 //
-// The bootstrap log is the one that matters beyond tidiness: run.sh greps it to
-// decide the bootstrap cluster is up, so one left by an earlier run makes the
-// next run attach to a cluster that does not exist yet.
+// A run does not get this list. run.sh's exit would otherwise delete
+// run-nico.sh's logs, the rendered site specs, and .bootstrap-go-test.log --
+// the last of these immediately after failing with "see ${BOOTSTRAP_GO_TEST_LOG}".
+// A run passes the paths it owns and removes exactly those.
 var suiteScratchFiles = []string{
 	"e2e/bootstrap/.bootstrap.log",
 	"e2e/bootstrap/.bootstrap-go-test.log",
 	"e2e/bootstrap/.bootstrap-nico.log",
 	"e2e/bootstrap/.bootstrap-nico-go-test.log",
-	"e2e/bootstrap/.bootstrap-known-secrets.json",
-	"e2e/bootstrap/.etcd-encryption-key.json",
 	"e2e/bootstrap/.tenant.kubeconfig",
 	"e2e/bootstrap/.hosts.csv",
 	"e2e/bootstrap/.sitespec.rendered.yaml",
 	"e2e/bootstrap/.sitespec.nico.rendered.yaml",
+}
+
+// suiteSecretFiles are the suite's fixed paths that hold credential material.
+// They are removed even when the rest is kept.
+var suiteSecretFiles = []string{
+	"e2e/bootstrap/.etcd-encryption-key.json",
+	"e2e/bootstrap/.bootstrap-known-secrets.json",
 }
 
 // suiteScratchDirs are the suite's fixed scratch directories, as above.
@@ -80,8 +92,6 @@ var suiteScratchDirs = []string{
 // defaults run.sh and substrate.DefaultConfig use.
 func DefaultConfig() Config {
 	return Config{
-		ScratchFiles:     append([]string(nil), suiteScratchFiles...),
-		ScratchDirs:      append([]string(nil), suiteScratchDirs...),
 		Network:          envOr("NVKECTL_E2E_NETWORK", "nvkectl-e2e-nodes"),
 		BootstrapCluster: envOr("NVKECTL_BOOTSTRAP_CLUSTER_NAME", "nvkectl-bootstrap"),
 		BGPContainer:     envOr("NVKECTL_E2E_BGP_CONTAINER", "nvkectl-e2e-bgp"),
@@ -98,6 +108,19 @@ func (c Config) WithScratch(files, dirs []string) Config {
 	c.ScratchFiles = append(append([]string(nil), c.ScratchFiles...), nonEmpty(files)...)
 	c.ScratchDirs = append(append([]string(nil), c.ScratchDirs...), nonEmpty(dirs)...)
 	return c
+}
+
+// WithSecrets returns cfg with per-run paths that hold credential material.
+func (c Config) WithSecrets(files, dirs []string) Config {
+	c.SecretFiles = append(append([]string(nil), c.SecretFiles...), nonEmpty(files)...)
+	c.SecretDirs = append(append([]string(nil), c.SecretDirs...), nonEmpty(dirs)...)
+	return c
+}
+
+// WithSuiteScratch returns cfg with the suite's fixed paths added. The manual
+// target asks for them; a run does not, and passes its own instead.
+func (c Config) WithSuiteScratch() Config {
+	return c.WithScratch(suiteScratchFiles, suiteScratchDirs).WithSecrets(suiteSecretFiles, nil)
 }
 
 func nonEmpty(in []string) []string {

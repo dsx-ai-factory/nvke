@@ -15,6 +15,7 @@ e2e/bootstrap/.sitespec.rendered.yaml
 # config it renders. The script removes them on exit; an aborted run leaves them.
 e2e/bootstrap/.sitespec.nico.rendered.yaml
 e2e/bootstrap/.bootstrap-nico.log
+e2e/bootstrap/.bgp/
 e2e/bootstrap/.bgp-nico/
 
 # E2E scratch: what the Go test that runs `bootstrap site` prints about the run

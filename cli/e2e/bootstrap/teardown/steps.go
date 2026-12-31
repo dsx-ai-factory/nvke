@@ -5,14 +5,17 @@ package teardown
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/dsx-ai-factory/nvke/cli/e2e/bootstrap/substrate"
+	"github.com/dsx-ai-factory/nvke/cli/internal/extcmd"
 )
 
 // kindProvider makes kind use nerdctl. Bare, kind asks Docker, sees none of
@@ -22,11 +25,18 @@ const kindProvider = "KIND_EXPERIMENTAL_PROVIDER=nerdctl"
 // bridgeFor returns the host bridge of a nerdctl network, which nerdctl names
 // br-<first 12 of the network ID>. A network that does not exist yields an
 // empty name and no error: there is then no bridge to clean up.
+//
+// Any other failure is returned. "Could not ask" is not "nothing to remove":
+// reporting it as absent leaves the bridge's addresses and rules in place and
+// says the teardown succeeded.
 func bridgeFor(ctx context.Context, network string) (string, error) {
 	out, err := exec.CommandContext(ctx, substrate.ContainerCLI,
-		"network", "inspect", "--format", "{{.Id}}", network).Output()
+		"network", "inspect", "--format", "{{.Id}}", network).CombinedOutput()
 	if err != nil {
-		return "", nil
+		if isAbsent(string(out)) {
+			return "", nil
+		}
+		return "", fmt.Errorf("inspecting network %q: %w: %s", network, err, strings.TrimSpace(string(out)))
 	}
 	id := strings.TrimSpace(string(out))
 	if len(id) < 12 {
@@ -35,9 +45,19 @@ func bridgeFor(ctx context.Context, network string) (string, error) {
 	return "br-" + id[:12], nil
 }
 
+// isAbsent reports whether a container CLI failure means the thing asked about
+// does not exist, as opposed to the CLI being unreachable or refusing.
+func isAbsent(output string) bool {
+	out := strings.ToLower(output)
+	return strings.Contains(out, "not found") || strings.Contains(out, "no such")
+}
+
 // stopSimProcess stops nico-sim through the PID file it wrote. A stale file
-// whose process is gone, or whose PID now belongs to something else, is left
-// alone: the run records the PID it started, so a mismatch means ours exited.
+// whose process is gone is left alone.
+//
+// A PID the system has since reused is not told apart: signal 0 succeeds for
+// any live process, and this signals it. The file is written per run and read
+// on that run's way out, so the window is small.
 func stopSimProcess(pidFile string) Step {
 	return Step{
 		Name: "nico-sim process",
@@ -73,9 +93,9 @@ func removeLabelledContainers(label string) Step {
 		Name: "nico-sim worker containers",
 		Run: func(ctx context.Context, log Logf) error {
 			out, err := exec.CommandContext(ctx, substrate.ContainerCLI,
-				"ps", "-aq", "--filter", "label="+label).Output()
+				"ps", "-aq", "--filter", "label="+label).CombinedOutput()
 			if err != nil {
-				return nil // no container runtime, or nothing matched
+				return fmt.Errorf("listing containers labelled %s: %w: %s", label, err, strings.TrimSpace(string(out)))
 			}
 			ids := strings.Fields(string(out))
 			if len(ids) == 0 {
@@ -112,12 +132,8 @@ func removeSpireVIP(network, vip string) Step {
 // the cross-bridge pair the bootstrap cluster and the fake nodes reach each
 // other through, and the same-bridge rule the control-plane VIP needs.
 //
-// The rules are found by the node bridge alone rather than by both ends. A rule
-// names the bridge it was created against, and nerdctl gives a recreated
-// network a new bridge, so the other end of a rule left by an earlier run may
-// name a bridge that no longer exists. Deleting by the pair, as the shell did,
-// cannot match those and they accumulate: this is how two rules naming a dead
-// kind bridge survived every run that had already "removed" them.
+// A rule matches on the node bridge at either end, not on both ends together,
+// because the other end may name a bridge a recreated network has replaced.
 func removeForwardRules(nodeNetwork string) Step {
 	return Step{
 		Name: "forward rules",
@@ -126,9 +142,9 @@ func removeForwardRules(nodeNetwork string) Step {
 			if err != nil || bridge == "" {
 				return err
 			}
-			out, err := exec.CommandContext(ctx, "iptables", "-S", "FORWARD").Output()
+			out, err := exec.CommandContext(ctx, "iptables", "-S", "FORWARD").CombinedOutput()
 			if err != nil {
-				return nil // no iptables, or no permission to read it
+				return fmt.Errorf("reading the FORWARD chain: %w: %s", err, strings.TrimSpace(string(out)))
 			}
 			specs := forwardAcceptRules(string(out), bridge)
 			if len(specs) == 0 {
@@ -172,50 +188,59 @@ func forwardAcceptRules(out, bridge string) [][]string {
 // deleteKindCluster removes the bootstrap cluster `bootstrap site` was told to
 // keep. The happy path deletes it earlier, where the suite can assert on it;
 // this is the failure-path net.
+//
+// A kind that cannot be asked is reported rather than read as "no cluster":
+// the cluster would stay, and the next run's stage 2 trips over it.
 func deleteKindCluster(name string) Step {
 	return Step{
 		Name: "bootstrap kind cluster",
 		Run: func(ctx context.Context, log Logf) error {
-			cmd := exec.CommandContext(ctx, "kind", "get", "clusters")
-			cmd.Env = append(os.Environ(), kindProvider)
-			out, err := cmd.Output()
-			if err != nil || !slicesContainsLine(string(out), name) {
+			kind := extcmd.Kind{Run: kindWithNerdctl}
+			clusters, err := kind.Clusters(ctx)
+			if err != nil {
+				return fmt.Errorf("listing kind clusters: %w", err)
+			}
+			if !slices.Contains(clusters, name) {
 				return nil
 			}
 			log("teardown: deleting the kept bootstrap kind cluster %s", name)
-			del := exec.CommandContext(ctx, "kind", "delete", "cluster", "--name", name)
-			del.Env = append(os.Environ(), kindProvider)
-			if out, err := del.CombinedOutput(); err != nil {
-				return fmt.Errorf("deleting kind cluster %s: %w: %s", name, err, strings.TrimSpace(string(out)))
+			if err := kind.DeleteCluster(ctx, name); err != nil {
+				return fmt.Errorf("deleting kind cluster %s: %w", name, err)
 			}
 			return nil
 		},
 	}
 }
 
-func slicesContainsLine(out, want string) bool {
-	for _, line := range strings.Split(out, "\n") {
-		if strings.TrimSpace(line) == want {
-			return true
-		}
-	}
-	return false
+// kindWithNerdctl is the extcmd.RunFunc kind is driven through. extcmd.RunOnHost
+// does not set an environment, and bare kind asks Docker, sees none of
+// nerdctl's clusters and answers "no cluster" without checking.
+func kindWithNerdctl(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = append(os.Environ(), kindProvider)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
 }
 
 // removeContainer stops and removes one container by name, and drops the host
 // route its BGP session installed. Stopping it first lets FRR withdraw the
 // route; the explicit delete covers a speaker that could not.
+//
+// Only the container half is conditional. A route outlives the speaker that
+// installed it -- a container removed by hand, or a previous teardown that got
+// that far and no further -- and gating the delete on the container being
+// there would leave such a route with nothing able to remove it.
 func removeContainer(name, vip string) Step {
 	return Step{
 		Name: "BGP speaker " + name,
 		Run: func(ctx context.Context, log Logf) error {
-			if exec.CommandContext(ctx, substrate.ContainerCLI, "inspect", name).Run() != nil {
-				return nil
+			if exec.CommandContext(ctx, substrate.ContainerCLI, "inspect", name).Run() == nil {
+				log("teardown: stopping the FRR BGP speaker %s", name)
+				_ = exec.CommandContext(ctx, substrate.ContainerCLI, "stop", "--time", "10", name).Run()
+				_ = exec.CommandContext(ctx, substrate.ContainerCLI, "rm", "-f", name).Run()
 			}
-			log("teardown: stopping the FRR BGP speaker %s", name)
-			_ = exec.CommandContext(ctx, substrate.ContainerCLI, "stop", "--time", "10", name).Run()
-			_ = exec.CommandContext(ctx, substrate.ContainerCLI, "rm", "-f", name).Run()
 			if vip != "" {
+				// Absent route: `ip` exits non-zero, which is not a failure here.
 				_ = exec.CommandContext(ctx, "ip", "route", "del", vip+"/32").Run()
 			}
 			return nil
@@ -255,6 +280,31 @@ func removeScratch(files, dirs []string) Step {
 				_ = os.RemoveAll(d)
 			}
 			return nil
+		},
+	}
+}
+
+// removeSecrets removes credential material. It runs whether or not the plan
+// tears down: a kept run leaves a cluster to inspect, not an etcd encryption
+// key, the values the secret scan was given, or the raw ciphertext a stage
+// wrote beside them.
+func removeSecrets(files, dirs []string) Step {
+	return Step{
+		Name: "credential material",
+		Run: func(_ context.Context, log Logf) error {
+			log("teardown: removing %d secret file(s) and %d director(ies)", len(files), len(dirs))
+			var errs []error
+			for _, f := range files {
+				if err := os.Remove(f); err != nil && !os.IsNotExist(err) {
+					errs = append(errs, err)
+				}
+			}
+			for _, d := range dirs {
+				if err := os.RemoveAll(d); err != nil {
+					errs = append(errs, err)
+				}
+			}
+			return errors.Join(errs...)
 		},
 	}
 }

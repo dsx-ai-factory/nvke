@@ -151,7 +151,9 @@ if [ -n "${CONTROL_PLANE_VIP}" ] && ! command -v jq >/dev/null 2>&1; then
   exit 1
 fi
 # FRR learns the VIP /32 from kube-vip and installs it in the host routing table.
-BGP_CONTAINER="nvkectl-e2e-bgp"
+# Read here as well as by the teardown, so a host that overrides it does not
+# leave this suite's speaker behind while the teardown removes another name.
+BGP_CONTAINER="${NVKECTL_E2E_BGP_CONTAINER:-nvkectl-e2e-bgp}"
 FRR_IMAGE="${NVKECTL_E2E_FRR_IMAGE:-quay.io/frrouting/frr:9.1.0}"
 REPO_ROOT="$(dirname "${CLI_DIR}")"
 BGP_FILES_DIR="${REPO_ROOT}/controller/hack/bgp-containers"
@@ -520,13 +522,17 @@ scan_known_secrets() {
 # the same command also sweeps a host an earlier run left dirty.
 #
 # KEEP_CLUSTER=1 removes nothing and names the steps it skipped, which leaves
-# the cluster and the kubeconfig that reaches it available to inspect.
+# the cluster and the kubeconfig that reaches it available to inspect. The
+# credential material goes either way: the etcd key, the values the secret scan
+# was given and the raw ciphertext beside them are not what a kept run is for.
 run_teardown() {
   "${GO}" run -C "${CLI_DIR}" ./e2e/bootstrap/teardown/cmd/teardown \
     -keep="${KEEP_CLUSTER}" \
     -sim-pidfile "${SIM_STATE_DIR}/nico-sim.pid" \
-    -scratch-files "${TENANT_KUBECONFIG},${ETCD_KEY_FILE},${BOOTSTRAP_LOG},${KNOWN_SECRETS_FILE}" \
-    -scratch-dirs "${KUBECONFIG_DIR},${CNI_BUNDLE_DIR},${BGP_RENDER_DIR},${SIM_STATE_DIR},${E2E_SCRATCH_DIR}" \
+    -scratch-files "${TENANT_KUBECONFIG},${BOOTSTRAP_LOG}" \
+    -scratch-dirs "${KUBECONFIG_DIR},${CNI_BUNDLE_DIR},${BGP_RENDER_DIR},${SIM_STATE_DIR}" \
+    -secret-files "${ETCD_KEY_FILE},${KNOWN_SECRETS_FILE}" \
+    -secret-dirs "${E2E_SCRATCH_DIR}" \
     run || true
 }
 
