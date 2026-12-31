@@ -286,6 +286,49 @@ helm_install() {
   done
 }
 
+# guard_postgres_release stops the install when release in namespace still
+# runs the StatefulSet of the PostgreSQL chart this deploy path used before
+# controller/deploy/charts/postgresql. That chart keeps its data on a PVC the
+# in-repo chart does not mount, so upgrading in place would start an empty
+# database and orphan the site's state.
+#
+# A probe failure stops the install outside --dry-run, as in
+# skip_create_if_absent; under --dry-run it is reported and the install goes on.
+guard_postgres_release() {
+  local release="$1" namespace="$2" out
+  # stdout only: a warning on a successful query goes to stderr, not into out.
+  if ! out="$(kubectl ${KUBECONFIG_PATH:+--kubeconfig "${KUBECONFIG_PATH}"} -n "${namespace}" get statefulset \
+    --ignore-not-found -l "app.kubernetes.io/instance=${release},app.kubernetes.io/name=postgresql" -o name)"; then
+    [[ -n "${DRY_RUN}" ]] || die "cannot tell whether release ${release} in ${namespace} still runs a PostgreSQL StatefulSet"
+    log "cannot probe release ${release} in ${namespace} for a PostgreSQL StatefulSet"
+    return 0
+  fi
+  [[ -z "${out}" ]] || die "release ${release} in namespace ${namespace} runs ${out}, from the previous PostgreSQL chart.
+Upgrading it would start an empty database: the new chart does not mount that
+StatefulSet's volume. Migrate it:
+  1. scale every Deployment in nvke-controller and temporal to 0 replicas
+  2. dump: pg_dumpall --clean --if-exists from the old pod
+  3. helm uninstall ${release} -n ${namespace}
+  4. run the install
+  5. scale nvke-controller and temporal to 0 again, then restore the dump
+     with psql -d postgres; --clean drops what the install created first
+  6. run the install again to scale them back up"
+}
+
+# guard_postgres_releases runs guard_postgres_release for every helm item that
+# installs the in-repo postgresql chart, before any item is applied: a refused
+# run must leave the old release and the Secrets it reads untouched.
+guard_postgres_releases() {
+  local items="$1" name type fields chart_name path release namespace
+  while IFS=$'\t' read -r name type; do
+    [[ "${type}" == helm && -f "${DEPLOY_PATH}/${name}/release.yaml" ]] || continue
+    fields="$(python3 "${ITEMS_PY}" release "${DEPLOY_PATH}/${name}/release.yaml")" \
+      || die "item ${name}: cannot parse ${DEPLOY_PATH}/${name}/release.yaml"
+    IFS=$'\x1f' read -r _ chart_name _ _ path release namespace _ <<<"${fields}"
+    [[ "${chart_name}" != postgresql || -z "${path}" ]] || guard_postgres_release "${release}" "${namespace}"
+  done <<<"${items}"
+}
+
 # install_single installs one chart as one release. No enable flags and no phase
 # loop: a release contains only its own chart, so there is nothing to turn off.
 install_helm_item() {
@@ -503,6 +546,7 @@ install() {
     die "cannot parse ${DEPLOY_PATH}/nvke-deploy.yaml"
   fi
   refuse_appdb_override "${items}"
+  guard_postgres_releases "${items}"
   import_images
   while IFS=$'\t' read -r name type; do
     [[ -n "${name}" ]] || continue
