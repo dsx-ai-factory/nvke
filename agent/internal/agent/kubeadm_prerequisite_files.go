@@ -41,21 +41,28 @@ type fileSpec struct {
 }
 
 func (s *NodeAgentServer) writeFilesToDisk(files []*pb.File) error {
+	_, err := s.writeFilesWithProgress(files)
+	return err
+}
+
+// writeFilesWithProgress reports how many files were atomically replaced
+// before an error. The manifest patch must only undo those writes.
+func (s *NodeAgentServer) writeFilesWithProgress(files []*pb.File) (int, error) {
 	validated, err := s.validateFiles(files)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
-	for _, file := range validated {
+	for i, file := range validated {
 		if err := os.MkdirAll(filepath.Dir(file.path), 0o755); err != nil {
-			return fmt.Errorf("creating parent directory for %s: %w", file.path, err)
+			return i, fmt.Errorf("creating parent directory for %s: %w", file.path, err)
 		}
 		if err := atomicWriteFileWithOwnership(file, s.kubeadmFileOps); err != nil {
-			return fmt.Errorf("writing file %s: %w", file.path, err)
+			return i, fmt.Errorf("writing file %s: %w", file.path, err)
 		}
 	}
 
-	return nil
+	return len(validated), nil
 }
 
 func (s *NodeAgentServer) validateFiles(files []*pb.File) ([]fileSpec, error) {
