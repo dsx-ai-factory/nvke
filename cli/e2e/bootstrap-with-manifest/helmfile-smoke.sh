@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Deploy a signed seed bundle on a disposable Kind cluster.
+# Deploy signed seed and management-plane bundles on two disposable Kind clusters.
 # See README.md for the local image builds and invocation.
 
 set -euo pipefail
@@ -39,14 +39,20 @@ cleanup() {
     kill "$registry_pid" 2>/dev/null || true
     wait "$registry_pid" 2>/dev/null || true
   fi
-  # The test deletes the cluster itself. A timeout or a kill skips that.
+  # The test deletes both clusters itself. A timeout or a kill skips that.
   # The explicit path keeps Kind from locking the caller's kubeconfig.
   kind delete cluster --name "$cluster" --kubeconfig "$tmp/kubeconfig" >/dev/null 2>&1 || true
+  kind delete cluster --name "$cluster-site" --kubeconfig "$tmp/kubeconfig" >/dev/null 2>&1 || true
   rm -rf -- "$tmp"
 }
 trap cleanup EXIT
 
 "$script_dir/stage-seed.sh" "$tmp/producer" "$1" "$2"
+# The site uses the same runnable stack with its own SPIRE identity.
+cp -R "$tmp/producer" "$tmp/site"
+sed -e 's/nvkectl-bootstrap\.nke\.local/nvkectl-site.nke.local/g' \
+    -e 's/clusterName: nvkectl-bootstrap$/clusterName: nvkectl-site/' \
+    "$tmp/producer/helmfile.yaml" >"$tmp/site/helmfile.yaml"
 crane registry serve --address 127.0.0.1:0 >"$tmp/registry.log" 2>&1 &
 registry_pid=$!
 for _ in {1..60}; do
@@ -74,7 +80,9 @@ publish() {
 }
 publish seed "$tmp/producer"
 seed_digest=$digest
-# The test reads the seed bundle from this install manifest.
+publish site "$tmp/site"
+site_digest=$digest
+# The test reads both bundles from this install manifest.
 mkdir "$tmp/release"
 cat >"$tmp/release/install-manifest.yaml" <<EOF
 apiVersion: nvke.nvidia.com/v1alpha1
@@ -87,6 +95,10 @@ spec:
     deploymentTool: helmfile
     location: oci://$host/nvke/seed
     digest: $seed_digest
+  managementPlaneBundle:
+    deploymentTool: helmfile
+    location: oci://$host/nvke/site
+    digest: $site_digest
 EOF
 # The test keeps its state under $tmp, so the cleanup removes it after a timeout too.
 mkdir "$tmp/consumer" "$tmp/state"

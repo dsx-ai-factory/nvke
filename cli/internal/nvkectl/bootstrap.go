@@ -131,6 +131,10 @@ type bootstrapSiteOptions struct {
 	// cluster. Nil builds it from the kubeconfig of that cluster; tests replace it.
 	bootstrapKubeClient func(kubeconfigPath string) (kubernetes.Interface, error)
 
+	// deployManagementPlane overrides the deploy of the management-plane bundle
+	// on the site cluster. Nil uses nvkedeploy.BundleDeployer.Deploy.
+	deployManagementPlane func(context.Context, nvkedeploy.BundleDeployer) error
+
 	// lookPath finds the host binaries the command requires. Nil uses exec.LookPath; tests replace it.
 	lookPath func(string) (string, error)
 
@@ -620,7 +624,7 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	// handedOver is set once the site cluster and every artifact the operator
 	// needs are on disk. A failure after that is about the site cluster, so
 	// without -v the bootstrap cluster's diagnostics are not collected and it
-	// is torn down.
+	// is torn down, unless it still manages a nico site.
 	handedOver := false
 	defer func() {
 		// Everything from here is cleanup after the run, so it is timed as the
@@ -653,8 +657,8 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 
 		// Once the site cluster exists, any failure keeps the bootstrap cluster for recovery.
 		// A nico site is managed by the bootstrap cluster until a pivot hands it over,
-		// and the pivot is not run, so a successful run keeps it too.
-		keepForSite := inv.IsNico() && err == nil
+		// and the pivot is not run, so every run that hands the site over keeps it too.
+		keepForSite := inv.IsNico() && handedOver
 		if opts.keepBootstrapKind || keepForSite || (siteClusterCreated && err != nil) {
 			if keepForSite && !opts.keepBootstrapKind {
 				logger.Warn("the bootstrap kind cluster still manages the nico site cluster; retaining it, do not delete it",
@@ -727,8 +731,8 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 		return err
 	}
 
-	// Everything recovery needs is on disk by now, so the bootstrap cluster is
-	// torn down even if the untaint fails.
+	// Everything recovery needs is on disk by now, so the bootstrap cluster of a
+	// provisioned site is torn down even if a later step fails.
 	siteClusterCreated = false
 	handedOver = true
 	ctx = phases.enter(phaseFinish, nil)
@@ -739,6 +743,20 @@ func runBootstrapSite(ctx context.Context, out io.Writer, opts *bootstrapSiteOpt
 	}
 	if err := makeControlPlaneSchedulable(ctx, inv, kubeconfigPath, opts, logger); err != nil {
 		return err
+	}
+
+	// Step 5: deploy the management-plane bundle on the site cluster, when one is selected.
+	if managementPlaneBundle, ok := bundles[installmanifest.ManagementPlaneBundle]; ok {
+		logger.Info("deploying the management-plane bundle onto the site cluster", "cluster", inv.ClusterName, "kubeconfig", kubeconfigPath)
+		siteNVKEDeployer := nvkedeploy.BundleDeployer{Bundle: managementPlaneBundle, Kubeconfig: kubeconfigPath, Diagnostics: os.Stderr}
+		deploy := siteNVKEDeployer.Deploy
+		if opts.deployManagementPlane != nil {
+			deploy = func(ctx context.Context) error { return opts.deployManagementPlane(ctx, siteNVKEDeployer) }
+		}
+		if err := deploy(ctx); err != nil {
+			return &recoveryError{fmt.Errorf("deploying the management-plane bundle: %w; site cluster %q is up and its kubeconfig is at %s",
+				err, inv.ClusterName, kubeconfigPath)}
+		}
 	}
 
 	// Nico mode does not list the allocated nodes here; kubectl get nodes shows them.

@@ -178,7 +178,9 @@ Bootstrap normally deletes its Kind cluster. It keeps it when you pass
 `--keep-bootstrap-cluster`, when a failure occurs after the controller
 accepts the site cluster request and before the outputs are saved, or, with
 `infra.provider: nico`, when the create request got no answer, so the
-controller may have created the site cluster. A failed
+controller may have created the site cluster. A bootstrap with
+`infra.provider: nico` also keeps it after the site cluster is up, because it
+still manages that cluster's NICo machines. A failed
 cleanup can also leave it behind. The logs report retention and, when
 available, the kubeconfig path (abridged):
 

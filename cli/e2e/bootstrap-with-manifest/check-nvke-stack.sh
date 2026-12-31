@@ -27,6 +27,7 @@ secret_version() {
 if [[ "$revision" == 1 ]]; then
   secret_version >"$state/secrets"
   kubectl --kubeconfig "$kubeconfig" -n postgres get secret nvke-database -o json | jq -jr '.data.password | @base64d' >"$state/password"
+  kubectl --kubeconfig "$kubeconfig" get namespace kube-system -o jsonpath='{.metadata.uid}' >"$state/cluster-uid"
 else
   diff "$state/secrets" <(secret_version)
 fi
