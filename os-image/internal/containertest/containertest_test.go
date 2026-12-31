@@ -6,12 +6,45 @@ package containertest
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestBases(t *testing.T) {
+	want := []string{"ubuntu:24.04", "ubuntu:26.04"}
+	require.Len(t, Bases, len(want))
+	for i, base := range Bases {
+		name, digest, ok := strings.Cut(base, "@sha256:")
+		require.True(t, ok)
+		assert.Equal(t, "docker.io/library/"+want[i], name)
+		assert.Regexp(t, "^[0-9a-f]{64}$", digest)
+		assert.Equal(t, want[i], BaseName(base))
+	}
+}
+
+func TestParseBasesRejectsInvalidPins(t *testing.T) {
+	const from = "FROM docker.io/library/ubuntu:"
+	digest := strings.Repeat("a", 64)
+	tests := map[string]string{
+		"empty":        "# no pins\n",
+		"instruction":  "RUN true\n",
+		"no stage":     from + "24.04@sha256:" + digest,
+		"floating tag": from + "24.04 AS noble",
+		"no tag":       "FROM ubuntu@sha256:" + digest + " AS noble",
+		"short digest": from + "24.04@sha256:abc AS noble",
+		"not hex":      from + "24.04@sha256:" + strings.Repeat("g", 64) + " AS noble",
+	}
+	for name, input := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, err := parseBases(input)
+			require.ErrorContains(t, err, "bases/Dockerfile")
+		})
+	}
+}
 
 const (
 	// infoOK answers `info` and nothing else.
