@@ -74,9 +74,9 @@ All connections are TCP; traffic between the nodes of one cluster is not listed.
 
 ### Registries
 
-- **A container registry you control**, only if you supply the controller or profile content image from one, with an account that can push to it. If pulling needs credentials, the management cluster needs them too.
+- **A container registry you control**, only if you supply the controller image from one, with an account that can push to it. If pulling needs credentials, the management cluster needs them too.
 - CAPNICo's published image is public on `ghcr.io`, so it needs no credentials.
-- **Where a release's artifacts come from.** NVKE does not publish release pages or downloads on GitHub. You check out the release tag in your `nvke` clone and build the node image and `nvkectl` from it, as described in [Build and host node OS images](build-node-images.md) and [Install nvkectl](bootstrap-management-cluster.md#install-nvkectl). The install takes the controller and profile images from `images.controller` and `images.profiles` in the stack config, or every chart and image by digest from an NVKR release description; see [Install the management plane](install-management-plane.md).
+- **Where a release's artifacts come from.** NVKE does not publish release pages or downloads on GitHub. You check out the release tag in your `nvke` clone and build the node image and `nvkectl` from it, as described in [Build and host node OS images](build-node-images.md) and [Install nvkectl](bootstrap-management-cluster.md#install-nvkectl). The install takes the controller image from `images.controller` in the stack config, or every chart and image by digest from an NVKR release description; see [Install the management plane](install-management-plane.md).
 
 ### Hosts and tools
 
@@ -142,7 +142,6 @@ Each placeholder has the same name on the page that uses it. Keep credentials in
 | Optional NVKR release description; see [Install the management plane](install-management-plane.md) | `release.json` | Install | |
 | Controller image reference | `<CONTROLLER_IMAGE>` | Bootstrap; Install without a release | |
 | Provisioned infrastructure provider image | `<PROVISIONED_PROVIDER_IMAGE>` | Bootstrap | |
-| Profile content image reference | `images.profiles` in the stack config | Install without a release | |
 | Node provisioning configuration files; see [Register node images for provisioning](build-node-images.md#register-the-image-for-provisioning) | `node-config/` | After Install | |
 
 ### NICo

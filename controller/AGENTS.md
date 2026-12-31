@@ -137,12 +137,11 @@ All metric names use the `nvke_controller_` prefix — never `cwe_` (legacy) (e.
 │   ├── controllers/        # Background controllers (auto-provisioner, health checks)
 │   ├── db/                 # Database layer (Bun ORM, migrations)
 │   │   └── migrations/     # Database migration files
+│   ├── runbook/            # Controller-owned embedded runbook scripts
 │   ├── server/             # HTTP server and API handlers
 │   └── temporal/
 │       ├── activities/     # Temporal activity implementations
 │       └── workflows/      # Temporal workflow implementations
-├── profiles/
-│   └── configProfiles/     # Kubernetes config profiles (YAML)
 └── integration-test/       # End-to-end integration tests
 ```
 

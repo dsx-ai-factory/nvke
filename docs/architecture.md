@@ -69,7 +69,7 @@ the workspace fits together and how public dependencies are resolved.
 | `internal/temporal/outbox_processor.go` | Polls the outbox table and starts workflows |
 | `internal/controllers/` | The controller-runtime reconcilers |
 | `internal/db/` | Bun ORM and the PostgreSQL migrations |
-| `profiles/` | OS image and Kubernetes config profiles, as YAML |
+| `internal/runbook/` | Controller-owned embedded runbook scripts |
 
 ### How a cluster request becomes work
 

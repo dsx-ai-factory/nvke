@@ -141,7 +141,6 @@ chart:
   repository: https://go.temporal.io/helm-charts   # or path: ../../controller/deploy/charts/controller
   artifact: temporal        # NVKR artifact of the chart; default: the item name
   imageArtifact: cwe        # NVKR artifact of the image the chart runs, if any
-  profilesArtifact: controller-profiles             # and of its profiles content image
   setFile:                  # <helm key>=<absolute path>, passed as --set-file
     - some.chart.key=/etc/nvke/some-file
 release:
@@ -158,7 +157,7 @@ requires:
 |-------|-------------|
 | `chart.repository` or `chart.path` | Where the chart comes from. One of the two. A repository is an `https://` index or an `oci://` reference. A path is relative to the deploy path, so from `deploy/nico` a chart in this checkout is reachable as `../../controller/deploy/charts/controller`. |
 | `chart.version` | Selects the chart in a repository. A path chart names no version: the chart at the path carries its own. |
-| `chart.artifact`, `chart.imageArtifact`, `chart.profilesArtifact` | Bind the item to an NVKR release by NVKR's output names: the chart, the image the chart runs, and its profiles content image. |
+| `chart.artifact`, `chart.imageArtifact` | Bind the item to an NVKR release by NVKR's output names: the chart and the image the chart runs. |
 | `chart.setFile` | Files the operator holds, passed to helm as `--set-file`. The deploy path carries the path, never the content. |
 | `release.name`, `release.namespace` | The Helm release. The namespace must already exist; `nvke-base-config` creates the ones `deploy/nico` uses. |
 | `values` | Values files in the item directory, applied in order. A render appends `site-values.yaml`, and `release-images.yaml` when the release carries the item's images. `install --values-for <item>=<file>` adds a file after those. |
@@ -170,7 +169,7 @@ The install runs `helm upgrade --install --wait` for each item, with the item's 
 
 The committed deploy path is site-independent and names no digest. `nvkectl render deploy-path` writes a copy resolved for the site spec, the release, or both. The committed files are copied, never edited. The copy has:
 
-- `site-values.yaml` in every item that takes a site value, appended to its `values`: the trust domain, the management VIP, the node architecture's TPM plugin checksum, the controller and profiles images, and the name of the Secret each chart reads its credential from. No values file carries a credential. [`deploy/nico/README.md`](https://github.com/dsx-ai-factory/nvke/blob/main/deploy/nico/README.md#per-site-values) lists them.
+- `site-values.yaml` in every item that takes a site value, appended to its `values`: the trust domain, the management VIP, the node architecture's TPM plugin checksum, the controller image, and the name of the Secret each chart reads its credential from. No values file carries a credential. [`deploy/nico/README.md`](https://github.com/dsx-ai-factory/nvke/blob/main/deploy/nico/README.md#per-site-values) lists them.
 - `site-credentials/secrets.yaml`, a manifest item the render adds right after the first item, once the namespaces exist: the `nvke-database` Secret in the postgresql, temporal and controller items' namespaces, with the database password and the controller's connection string, and `spire-upstream-ca` in the spire item's namespace when the site uses a CA.
 - Each template item rendered, as a manifest item.
 - `charts/<item>/` holding the chart archive pulled by digest, for every chart the release carries; the item's `chart.path` points at it. A chart the release lacks stays as committed.

@@ -118,7 +118,7 @@ Until you turn on authorization, as described in [Authorize API callers by role]
      --values-for controller=../auth-values.yaml
    ```
 
-   Add `--release ../release.json` if you installed from a release. The same stack config keeps the controller and profile images the ones you installed. The install upgrades each component in place, and applies `auth-values.yaml` to the controller after the deploy path's own values, which turn authentication off. The chart renders `config` into the `apiAuth` section of the `nvke-controller-config` ConfigMap, which is the only place NVKE reads it from. The chart refuses to render if `enabled` is set without `config` or `config` without `enabled`, if `permissive` is set without `enabled`, if `config` carries `enabled` or `permissive`, which belong directly under `apiAuth`, or if `caBundlePath` names a file under `/etc/nke/auth/`, where nothing is mounted.
+   Add `--release ../release.json` if you installed from a release. The same stack config keeps the controller image at the version you installed. The install upgrades each component in place, and applies `auth-values.yaml` to the controller after the deploy path's own values, which turn authentication off. The chart renders `config` into the `apiAuth` section of the `nvke-controller-config` ConfigMap, which is the only place NVKE reads it from. The chart refuses to render if `enabled` is set without `config` or `config` without `enabled`, if `permissive` is set without `enabled`, if `config` carries `enabled` or `permissive`, which belong directly under `apiAuth`, or if `caBundlePath` names a file under `/etc/nke/auth/`, where nothing is mounted.
 
 4. Wait for the new pods and check the startup log.
 
