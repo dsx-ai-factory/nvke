@@ -93,7 +93,7 @@ linters:
           deny:
             - pkg: github.com/pkg/errors
               desc: use stdlib instead
-        # material and sealing never import each other; only
+        # material and sealing never import each other;
         # agent/internal/relayops composes them.
         material:
           list-mode: lax

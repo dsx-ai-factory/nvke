@@ -390,18 +390,19 @@ service NodeAgent {
   rpc BeginSharedMaterialReceive(BeginSharedMaterialReceiveRequest) returns (BeginSharedMaterialReceiveResponse) {}
 
   // ExportSharedMaterial seals this node's shared material to recipient for
-  // cluster_id. It fails with FailedPrecondition when this node has pinned no
-  // cluster or another cluster, or holds no shared material, and with
-  // InvalidArgument for a recipient whose public key doesn't parse or that
-  // carries an attestation.
+  // cluster_id. It fails with FailedPrecondition when no cluster or another
+  // cluster claimed this node's PKI directory, or the node holds no shared
+  // material, and with InvalidArgument for a recipient whose public key doesn't
+  // parse or that carries an attestation.
   rpc ExportSharedMaterial(ExportSharedMaterialRequest) returns (ExportSharedMaterialResponse) {}
 
   // InstallSharedMaterial opens sealed with the pending one-time key, which it
   // destroys, checks each private key against its certificate or public key,
-  // writes the material to the PKI directory, and pins cluster_id. It fails
-  // with Aborted when no pending key opens sealed; a new
-  // BeginSharedMaterialReceive starts over. It fails with FailedPrecondition on
-  // a node pinned to another cluster, for a cluster_id other than the one
+  // claims the PKI directory for cluster_id, and writes the material there. A
+  // failed install claims nothing. It fails with Aborted when no pending key
+  // opens sealed; a new BeginSharedMaterialReceive starts over. It fails with
+  // FailedPrecondition on a node that another cluster claimed, on an unclaimed
+  // node that holds a key file, for a cluster_id other than the one
   // BeginSharedMaterialReceive recorded, or when the material fails its checks
   // or differs from the material already installed.
   rpc InstallSharedMaterial(InstallSharedMaterialRequest) returns (InstallSharedMaterialResponse) {}
@@ -567,8 +568,8 @@ message KubeadmInitRequest {
   // material through the relay instead. False keeps the legacy behavior.
   bool relay_shared_material = 25;
   // The cluster this node initializes, as a UUID. relay_shared_material
-  // requires it: the node pins it, and ExportSharedMaterial then serves only
-  // requests for it.
+  // requires it: init claims the node's PKI directory for it, and
+  // ExportSharedMaterial then serves only requests for it.
   string cluster_id = 26;
   // Shell commands run as root, in order, after files are written and before
   // kubeadm init. A command that fails stops the run, kubeadm does not run and

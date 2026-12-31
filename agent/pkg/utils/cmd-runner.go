@@ -5,8 +5,10 @@ package utils
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"log"
+	"log/slog"
 	"os"
 	"os/exec"
 	"syscall"
@@ -18,6 +20,11 @@ type CommandRunner interface {
 	Run(name string, args []string, opts *CommandOptions) ([]byte, error)
 	RunSplitOutput(name string, args []string, opts *CommandOptions) (CommandOutput, error)
 	RunDetached(name string, args []string, opts *CommandOptions) error
+}
+
+// ContextCommandRunner runs a command that is killed when ctx is done.
+type ContextCommandRunner interface {
+	RunContext(ctx context.Context, name string, args []string, opts *CommandOptions) (CommandOutput, error)
 }
 
 type CommandOutput struct {
@@ -115,6 +122,35 @@ func (r *ExecRunner) RunSplitOutput(name string, args []string, opts *CommandOpt
 	}
 
 	err := cmd.Run()
+	return CommandOutput{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}, err
+}
+
+// RunContext runs a command with separate stdout and stderr, and kills it
+// when ctx is done. The returned error is ctx.Err() when ctx ended the command.
+func (r *ExecRunner) RunContext(ctx context.Context, name string, args []string, opts *CommandOptions) (CommandOutput, error) {
+	slog.Info("attempting to run command", "name", name, "args", redact.Args(args))
+
+	cmd := exec.CommandContext(ctx, name, args...)
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if opts != nil {
+		if opts.Env != nil {
+			cmd.Env = opts.Env
+		}
+		if opts.Dir != "" {
+			cmd.Dir = opts.Dir
+		}
+		if opts.Stdin != nil {
+			cmd.Stdin = opts.Stdin
+		}
+	}
+
+	err := cmd.Run()
+	if ctxErr := ctx.Err(); err != nil && ctxErr != nil {
+		err = ctxErr
+	}
 	return CommandOutput{Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}, err
 }
 
