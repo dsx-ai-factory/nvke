@@ -249,13 +249,20 @@ nodes-down:
 nodes-status:
 	$(GO) run ./e2e/bootstrap/substrate/cmd/nodes status
 
-# Removes everything a bootstrap e2e run creates: the node containers above,
+# Removes what a run.sh bootstrap e2e run creates: the node containers above,
 # the kept bootstrap cluster, the host network state, nico-sim and its workers,
-# and the BGP speaker. run.sh's EXIT path runs the same command; this target is
-# for a host an interrupted run, or NVKECTL_E2E_KEEP=1, left dirty. The steps
-# are idempotent, so it is safe on a clean host. Needs root for the iptables
-# and `ip` steps. `teardown-plan` names what it would remove and removes
-# nothing.
+# the BGP speaker and the suite's scratch paths. run.sh's EXIT path runs the
+# same command; this target is for a host an interrupted run, or
+# NVKECTL_E2E_KEEP=1, left dirty. The steps are idempotent, so it is safe on a
+# clean host. Needs root for the iptables and `ip` steps.
+#
+# run-nico.sh is not covered. It keeps its own EXIT trap, and the resources it
+# names -- nvkectl-e2e-nico-bgp, the nvkectl-e2e-nico-nodes network and the
+# nvkectl-e2e-nico-anchor container -- are not the ones this configuration
+# holds, so a nico run killed before its trap is not swept up here.
+#
+# `teardown-plan` lists the steps `teardown` would execute. It inspects
+# nothing, so it reports what would be attempted, not what is on the host.
 teardown:
 	$(GO) run ./e2e/bootstrap/teardown/cmd/teardown run
 

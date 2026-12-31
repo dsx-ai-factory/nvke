@@ -6,7 +6,10 @@
 // against a host a crashed run left dirty.
 //
 //	teardown run     remove everything this run owns
-//	teardown plan    name what would be removed, and remove nothing
+//	teardown plan    list the steps run would execute, and remove nothing
+//
+// plan inspects nothing, so it reports what would be attempted rather than
+// what is present. It covers a run.sh run; run-nico.sh keeps its own EXIT trap.
 //
 // NVKECTL_E2E_KEEP=1 turns `run` into `plan`, so one variable keeps a finished
 // cluster and the kubeconfig that reaches it.
@@ -28,7 +31,7 @@ func main() {
 		files  = flag.String("scratch-files", "", "comma-separated files to remove last")
 		dirs   = flag.String("scratch-dirs", "", "comma-separated directories to remove last")
 		simPID = flag.String("sim-pidfile", "", "nico-sim PID file; its directory is a per-run temporary path")
-		keep   = flag.Bool("keep", os.Getenv("NVKECTL_E2E_KEEP") == "1", "remove nothing; report what would be removed")
+		keep   = flag.Bool("keep", os.Getenv("NVKECTL_E2E_KEEP") == "1", "remove nothing; list the steps that would run")
 	)
 	flag.Parse()
 

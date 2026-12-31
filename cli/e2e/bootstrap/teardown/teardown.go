@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package teardown removes everything a bootstrap e2e run creates on the host:
+// Package teardown removes what a run.sh bootstrap e2e run creates on the host:
 // the fake node containers, the kept bootstrap Kind cluster, the host network
 // state the two bridges need, nico-sim and the workers it started, the BGP
 // speaker, and the run's scratch files.
 //
-// It replaces the shell `defer`/EXIT-trap machinery run.sh and run-nico.sh each
-// carried their own copy of. Two differences from that machinery matter:
+// It replaces the shell `defer`/EXIT-trap machinery in run.sh. run-nico.sh
+// keeps its own copy and is not covered: the resources it names are its own,
+// and no Config field holds them. Two differences from that machinery matter:
 //
 // Steps are declarative, not registered. The shell registered a step only once
 // its resource existed, so a run killed before the registration leaked that
@@ -132,12 +133,14 @@ func (p *Plan) Steps() []string {
 // the shell this replaces ignored every teardown failure, and the command in
 // cmd/teardown still does.
 //
-// With teardown disabled Run removes nothing and names what it skipped.
+// With teardown disabled Run removes nothing and names the steps it skipped.
+// It inspects nothing to do so, so the list is what would have been attempted,
+// not what is on the host.
 func (p *Plan) Run(ctx context.Context) error {
 	if !p.teardown {
-		p.log("teardown: disabled — leaving %d resource group(s) in place", len(p.steps))
+		p.log("teardown: disabled — skipping %d step(s), removing nothing", len(p.steps))
 		for _, s := range p.steps {
-			p.log("teardown:   kept: %s", s.Name)
+			p.log("teardown:   would remove, if present: %s", s.Name)
 		}
 		return nil
 	}

@@ -519,8 +519,8 @@ scan_known_secrets() {
 # The Go steps instead describe what the run owns and remove it if present, so
 # the same command also sweeps a host an earlier run left dirty.
 #
-# KEEP_CLUSTER=1 removes nothing and names what it kept, which leaves the
-# cluster and the kubeconfig that reaches it available to inspect.
+# KEEP_CLUSTER=1 removes nothing and names the steps it skipped, which leaves
+# the cluster and the kubeconfig that reaches it available to inspect.
 run_teardown() {
   "${GO}" run -C "${CLI_DIR}" ./e2e/bootstrap/teardown/cmd/teardown \
     -keep="${KEEP_CLUSTER}" \
