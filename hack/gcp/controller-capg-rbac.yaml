@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Let the NVKE controller manage the kinds of Cluster API Provider GCP (CAPG).
+#
+# With `infra` in supportedInfraProviders, a cluster request carries its own
+# infrastructure objects, and the controller creates them with its own
+# service account. The controller chart grants rights only on the kinds of
+# the providers it has a switch for, so a request with a GCPCluster and a
+# GCPMachineTemplate fails until that service account holds these rights.
+#
+#   kubectl apply --server-side -f hack/gcp/controller-capg-rbac.yaml
+#
+# The subject is the service account the deploy paths under deploy/ give the
+# controller: nvke-controller, in the namespace nvke-controller. The verbs,
+# and the read of the kinds' CustomResourceDefinitions, are the ones the
+# repository grants for its Docker test provider under
+# controller/deploy/capd-e2e/. hack/gcp/capg-install.md is the page.
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: nvke-controller-capg
+rules:
+  - apiGroups:
+      - infrastructure.cluster.x-k8s.io
+    resources:
+      - gcpclusters
+      - gcpclustertemplates
+      - gcpmachines
+      - gcpmachinetemplates
+    verbs:
+      - create
+      - delete
+      - get
+      - list
+      - patch
+      - watch
+  - apiGroups:
+      - apiextensions.k8s.io
+    resourceNames:
+      - gcpclusters.infrastructure.cluster.x-k8s.io
+      - gcpclustertemplates.infrastructure.cluster.x-k8s.io
+      - gcpmachines.infrastructure.cluster.x-k8s.io
+      - gcpmachinetemplates.infrastructure.cluster.x-k8s.io
+    resources:
+      - customresourcedefinitions
+    verbs:
+      - get
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: nvke-controller-capg
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: nvke-controller-capg
+subjects:
+  - kind: ServiceAccount
+    name: nvke-controller
+    namespace: nvke-controller
