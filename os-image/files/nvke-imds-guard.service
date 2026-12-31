@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=Restrict the instance metadata service to root and the SPIRE agent
+Documentation=https://github.com/dsx-ai-factory/nvke/blob/main/os-image/SPEC.md#instance-metadata-service
+# Loads the nvke_imds_guard nftables table; /usr/lib/nvke/imds-guard.sh says
+# what it allows and why. nvke-imds-guard-watch.service, which this unit
+# starts, keeps it loaded.
+#
+# Early, like a firewall: before network-pre.target, so networkd configures no
+# interface until the rules are in place, and before sysinit.target, so every
+# unit with default dependencies -- containerd, the kubelet and so every pod,
+# and most services -- starts after them. After nftables.service, whose
+# /etc/nftables.conf flushes the whole ruleset, in case anything enables it.
+#
+# A reload of nftables.service flushes the ruleset too, so it reloads this
+# unit after it, which loads the table again at once. A stop or restart of
+# nftables.service also flushes it; the watcher loads it again within 5
+# seconds. Not PartOf=nftables.service: that would carry the stop or restart
+# to this unit, and through Requires= to spire-agent and nvke-agent.
+#
+# Fails closed for the node's identity: spire-agent.service and
+# nvke-agent.service require this unit and are ordered after it, through the
+# 50-nvke-imds-guard.conf drop-in nvke-node-identity installs for each, so they
+# never start without the rules. A failed load is retried for about 30 seconds first, so a
+# passing failure does not keep the node from joining. If it never loads, the
+# rest of boot goes on and the node can still be reached and debugged.
+# `systemctl reload nvke-imds-guard` loads the table again without touching
+# either agent; `systemctl restart` restarts both.
+DefaultDependencies=no
+After=systemd-modules-load.service nftables.service
+Before=network-pre.target sysinit.target shutdown.target
+Wants=network-pre.target nvke-imds-guard-watch.service
+Conflicts=shutdown.target
+ReloadPropagatedFrom=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# 10 attempts 3 seconds apart, inside the timeout.
+ExecStart=/usr/lib/nvke/imds-guard.sh --start
+ExecReload=/usr/lib/nvke/imds-guard.sh
+TimeoutStartSec=60
+
+# Enabled by nvke-node-identity's postinst, so it loads at every boot whether
+# or not either agent is enabled.
+[Install]
+WantedBy=sysinit.target

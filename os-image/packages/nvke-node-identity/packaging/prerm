@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Stop the guard's watcher before its script goes away, or systemd restarts it
+# every 5 seconds against a missing file. Not on upgrade: dpkg unpacks the new
+# files and the running watcher carries on.
+#
+# The guard itself is not stopped. Both agents require it, so stopping it
+# would stop them, and its table stays loaded until the next boot either way:
+# the unit has no ExecStop.
+set -e
+
+[ "$1" = "remove" ] || exit 0
+
+if [ -d /run/systemd/system ]; then
+  systemctl stop nvke-imds-guard-watch.service >/dev/null 2>&1 || true
+fi

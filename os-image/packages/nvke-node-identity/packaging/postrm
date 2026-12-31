@@ -2,12 +2,16 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 #
-# dpkg has removed the drop-in; make systemd forget it. Nothing is restarted: a
-# running nvke-agent keeps the ordering it started with until its next start.
+# dpkg has removed the drop-ins and the guard; make systemd forget them.
+# Nothing is restarted: a running nvke-agent keeps the ordering it started
+# with until its next start.
 set -e
 
 case "$1" in
 remove | purge)
+  # Forget that the guard was enabled, and remove its link, so the next
+  # install starts from the default.
+  deb-systemd-helper purge nvke-imds-guard.service >/dev/null 2>&1 || true
   if [ -d /run/systemd/system ]; then
     systemctl daemon-reload >/dev/null 2>&1 || true
   fi

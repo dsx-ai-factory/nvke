@@ -175,6 +175,10 @@ lock: ## Resolve release/$(SERIES).yaml into its lock in the series' pinned ubun
 lock-check: ## Fail unless release/$(SERIES).lock.yaml reproduces (same variables as lock).
 	bash ./packer/scripts/lock.sh $(SERIES) check $(LOCK_DEBS) $(LOCK_ARCHS)
 
+.PHONY: test-imds-guard
+test-imds-guard: ## Exercise the metadata service guard, installed from the nvke-node-identity deb, in a systemd container (needs Docker; IMAGE=ubuntu:24.04 for the other series). Advisory, not in test.
+	bash ./files/test/imds-guard-functional.sh
+
 test-qemu: ## Test QEMU selection, the build entrypoint and both package-build drivers, without a VM.
 	bash ./packer/scripts/qemu-arch-test.sh
 	python3 ./packer/scripts/test_build_entrypoint.py

@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+[Unit]
+Description=Keep the instance metadata service guard loaded
+Documentation=https://github.com/dsx-ai-factory/nvke/blob/main/os-image/SPEC.md#instance-metadata-service
+# Started by nvke-imds-guard.service (its Wants=), and stopped or restarted
+# with it. Every 5 seconds it checks the nvke_imds_guard table and loads it
+# again if something removed or changed it: a process with CAP_NET_ADMIN,
+# `nft flush ruleset`, or nftables.service starting or stopping.
+#
+# A separate unit so that it can be restarted when it dies without restarting
+# spire-agent and nvke-agent, which require nvke-imds-guard.service, not this.
+DefaultDependencies=no
+After=nvke-imds-guard.service
+PartOf=nvke-imds-guard.service
+Before=shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+ExecStart=/usr/lib/nvke/imds-guard.sh --watch
+Restart=always
+RestartSec=5

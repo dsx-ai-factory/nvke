@@ -16,7 +16,7 @@ import (
 )
 
 // debVersion is the version every test in this file packages.
-const debVersion = "0.1.0"
+const debVersion = "0.2.0"
 
 // buildDebScript is the packaging script under test, relative to this package.
 var buildDebScript = filepath.Join("..", "packaging", "build-deb.sh")
@@ -64,6 +64,8 @@ func TestBuildDebMetadata(t *testing.T) {
 		"Package":      "nvke-node-identity",
 		"Version":      debVersion,
 		"Architecture": "all",
+		// The metadata service guard runs nft; nothing else is a Depends.
+		"Depends": "nftables",
 	} {
 		got, err := exec.CommandContext(t.Context(), "dpkg-deb", "-f", deb, field).Output()
 		require.NoError(t, err)
@@ -86,7 +88,7 @@ func TestBuildDebMetadata(t *testing.T) {
 		}
 	}
 	sort.Strings(scripts)
-	assert.Equal(t, []string{"postinst", "postrm"}, scripts)
+	assert.Equal(t, []string{"postinst", "postrm", "prerm"}, scripts)
 }
 
 // TestBuildDebContents checks every file the package owns: its path, its mode,
@@ -105,6 +107,12 @@ func TestBuildDebContents(t *testing.T) {
 	}{
 		{"socket wait script", "wait-spiffe-socket.sh", "usr/lib/nvke/wait-spiffe-socket.sh", 0o755},
 		{"agent ordering drop-in", "50-nvke-identity.conf", "lib/systemd/system/nvke-agent.service.d/50-nvke-identity.conf", 0o644},
+		{"metadata service guard script", "imds-guard.sh", "usr/lib/nvke/imds-guard.sh", 0o755},
+		{"metadata service guard unit", "nvke-imds-guard.service", "lib/systemd/system/nvke-imds-guard.service", 0o644},
+		{"metadata service guard watcher", "nvke-imds-guard-watch.service", "lib/systemd/system/nvke-imds-guard-watch.service", 0o644},
+		{"pod drop-in", "kubepods-imds-guard.conf", "lib/systemd/system/kubepods.slice.d/50-nvke-imds-guard.conf", 0o644},
+		{"spire-agent guard drop-in", "50-nvke-imds-guard.conf", "lib/systemd/system/spire-agent.service.d/50-nvke-imds-guard.conf", 0o644},
+		{"nvke-agent guard drop-in", "50-nvke-imds-guard.conf", "lib/systemd/system/nvke-agent.service.d/50-nvke-imds-guard.conf", 0o644},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			installed := filepath.Join(extract, tc.path)
@@ -123,6 +131,18 @@ func TestBuildDebContents(t *testing.T) {
 	// Nothing under /etc: a regular file there would be a conffile, and would
 	// collide with a copy an operator keeps.
 	assert.NoDirExists(t, filepath.Join(extract, "etc"))
+
+	// The table above is every file: nothing ships that this test does not check.
+	var files []string
+	require.NoError(t, filepath.WalkDir(extract, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(extract, path)
+		files = append(files, rel)
+		return err
+	}))
+	assert.Len(t, files, 8, files)
 }
 
 // TestDropInOrdersTheAgentAfterSpire pins what the drop-in is for, so an edit
@@ -144,9 +164,35 @@ func TestDropInOrdersTheAgentAfterSpire(t *testing.T) {
 	assert.NotContains(t, lines, "After=")
 }
 
+// TestGuardDropInRequiresTheGuard pins what the agents' guard drop-in is for:
+// neither agent starts until the guard has loaded its table.
+func TestGuardDropInRequiresTheGuard(t *testing.T) {
+	got, err := os.ReadFile(filepath.Join(filesDir, "50-nvke-imds-guard.conf"))
+	require.NoError(t, err)
+	var directives []string
+	for _, line := range strings.Split(string(got), "\n") {
+		if line != "" && !strings.HasPrefix(line, "#") {
+			directives = append(directives, line)
+		}
+	}
+	assert.Equal(t, []string{"[Unit]", "Requires=nvke-imds-guard.service", "After=nvke-imds-guard.service"}, directives)
+}
+
+// TestPostinstEnablesTheGuard: the guard loads at boot whether or not an agent
+// pulls it in, and nothing is started on a running node.
+func TestPostinstEnablesTheGuard(t *testing.T) {
+	got, err := os.ReadFile(filepath.Join("..", "packaging", "postinst"))
+	require.NoError(t, err)
+	script := string(got)
+	assert.Contains(t, script, "deb-systemd-helper enable nvke-imds-guard.service")
+	for _, verb := range []string{"systemctl start", "systemctl restart", "systemctl enable", "--now"} {
+		assert.NotContains(t, script, verb)
+	}
+}
+
 // TestMaintainerScriptsParse keeps a syntax slip from reaching a node.
 func TestMaintainerScriptsParse(t *testing.T) {
-	for _, name := range []string{"postinst", "postrm"} {
+	for _, name := range []string{"postinst", "prerm", "postrm"} {
 		out, err := exec.CommandContext(t.Context(), "sh", "-n", filepath.Join("..", "packaging", name)).CombinedOutput()
 		require.NoErrorf(t, err, "%s does not parse: %s", name, out)
 	}

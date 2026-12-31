@@ -64,6 +64,7 @@ NVKE_OS_CONTAINER_RUNTIME=podman make test   # also runs the container tier; uns
 make lint
 make lock SERIES=26.04  # relock release/26.04.yaml in its pinned ubuntu image (Docker; debs from a bake)
 make lock-check SERIES=26.04
+make test-imds-guard    # advisory: the metadata service guard, from the nvke-node-identity deb, on a real kernel; needs Docker
 ```
 
 CI runs the container tier with docker on amd64 and arm64 in
@@ -115,6 +116,10 @@ repository's `bin/`, and `make version-check` runs each with `--version`.
   `git describe --match 'v*'`. Keep the image's
   SPIRE ordering in `files/50-nvke-identity.conf`, shipped by the
   `nvke-node-identity` package and separate from `nvke-agent`'s own units.
+  The same package ships the metadata service guard (`files/imds-guard.sh`,
+  `nvke-imds-guard*.service`, `kubepods-imds-guard.conf`). Both agents require
+  it through the packaged `files/50-nvke-imds-guard.conf` drop-in, not through
+  `RequiredBy=` links. Bump the package's `DEB_VERSION` when any of them changes.
 - Checker is a SPIFFE **client**. Do not embed a SPIRE server in the binary.
 - New files need the Apache-2.0 SPDX header (`make license`). Cloud-init
   user-data cannot: `#cloud-config` must be line 1, so examples live in
