@@ -97,8 +97,8 @@ Checked in the repository: the three places above, the default `ubuntu_source`, 
 autoinstall from `http_content`, and that `provision.sh` already serves the
 suite's `main` component on loopback. Question 2 was checked against the Packer
 SDK. Questions 1, 2 and 6 were also run, on Ubuntu 24.04.5 arm64 only (section
-"What the installer experiment showed"). The others are not checked, and each can
-change the design:
+"What the installer experiment showed"). Question 4 is decided. The others are
+not checked, and each can change the design:
 
 1. **Can the installer's apt verify the suite?** The suite is signed with a key
    made for the build. The installer has no copy of it. `Signed-By` can carry an
@@ -148,6 +148,18 @@ change the design:
    show which source supplied them: the capture's repository URIs are candidate
    locations, not observed sources, and it leaves out the base ISO and anything
    installed after the export. Naming the actual source needs other evidence.
+
+   **Decided: provenance by bytes, with membership as before.** `nvke-os verify
+   --acquisitions <apt-acquisitions.tar>` hashes the capture's members and
+   matches every captured archive with the lock entry for its name and
+   architecture: version, sha256 and size. A mismatch is `unlocked-bytes`, a
+   package the lock does not hold is `unlocked-archive`, and an entry with no
+   sha256 is `unpinned-bytes` (README, "Origin"). The report's `acquisitions`
+   object says origin was checked, so "clean" and "clean, origin included"
+   differ. The limits above stand: the source is still unnamed, and the base
+   ISO and post-export installs are outside it. CI does not pass the capture
+   yet; turning `capture_apt_acquisitions` on in the release bake is the
+   follow-up.
 5. **The kernel.** #2211 keeps an explicit purge of the installer's kernel.
    `kernel.package` can name the spec's kernel, so a suite-only installer needs
    only that kernel in the suite. `provision.sh` calls the extra kernel "the live
