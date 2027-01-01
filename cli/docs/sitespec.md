@@ -165,7 +165,7 @@ The profiles image supplies legacy catalog files used by the controller's
 profile-label backfill. Set
 `NVKECTL_NVKE_CONTROLLER_PROFILES_IMAGE` to an OCI content image whose `/profiles`
 tree is copied into place; it needs a tag other than `latest`, or a digest, and
-the README's [variable table](../README.md#bootstrap-cluster-and-cwe) has the
+the README's [variable table](https://github.com/dsx-ai-factory/nvke/blob/main/cli/README.md#bootstrap-cluster-and-cwe) has the
 rest. The release the nodes boot is separate: it comes from
 `infra.nico.releases`, below.
 

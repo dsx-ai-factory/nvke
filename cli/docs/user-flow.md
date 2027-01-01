@@ -188,7 +188,7 @@ nvkectl config set-site --name my-tier0-site \
   `OTEL_EXPORTER_OTLP_ENDPOINT`, which applies to commands that have no site
   endpoint. The `--otlp-endpoint` and `--otlp-insecure` flags of `bootstrap site`
   apply to that command only; the commands above never read them. See
-  [Send nvkectl's telemetry to a backend](bootstrap-troubleshooting.md#send-nvkectls-telemetry-to-a-backend)
+  [Send nvkectl's telemetry to a backend](https://github.com/dsx-ai-factory/nvke/blob/main/cli/docs/bootstrap-troubleshooting.md#send-nvkectls-telemetry-to-a-backend)
   for `bootstrap site`.
 
 Controller API commands (`get`/`create`/`patch`/`delete` clusters) use that
