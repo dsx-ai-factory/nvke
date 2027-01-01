@@ -10,20 +10,20 @@ CDN are private internal artifacts; they are not public downloads.
 
 - You have read [Plan your installation](plan-installation.md).
 - You have a checkout of `dsx-ai-factory/nvke` in `nvke/`, at the release you install.
-- You have the build tools listed in [Build the OS image](../../os-image/README.md#build-the-os-image).
+- You have the build tools listed in [Build the OS image](https://github.com/dsx-ai-factory/nvke/blob/main/os-image/README.md#build-the-os-image).
 
 ## Build the node OS image
 
-The reference image is an Ubuntu disk image in QEMU copy-on-write (QCOW2) format. [Build the OS image](../../os-image/README.md#build-the-os-image) documents its prerequisites, package-builder modes and build options. From the root of the NVKE checkout, build and smoke-test a non-encrypted `amd64` image on a matching Linux host with Kernel-based Virtual Machine (KVM) access:
+The reference image is an Ubuntu disk image in QEMU copy-on-write (QCOW2) format. [Build the OS image](https://github.com/dsx-ai-factory/nvke/blob/main/os-image/README.md#build-the-os-image) documents its prerequisites, package-builder modes and build options. From the root of the NVKE checkout, build and smoke-test a non-encrypted `amd64` image on a matching Linux host with Kernel-based Virtual Machine (KVM) access:
 
 ```bash
 make -C os-image image-native ARCH=amd64 VARIANT=non-fde
 make -C os-image boot-smoke REQUIRE_ACCELERATION=1
 ```
 
-The build writes `os-image/packer/output-non-fde/nvke-node-non-fde-ubuntu-<VERSION>-amd64.qcow2`, where `<VERSION>` is the Ubuntu point release selected by `UBUNTU_RELEASE` in `os-image/packer/Makefile` (currently `26.04.1`). `ARCH=arm64` builds for an `arm64` host. The [FDE build instructions](../../os-image/README.md#full-disk-encryption-fde-variant) cover `VARIANT=fde`, its passphrase settings and separate verification; the `boot-smoke` target above checks the non-FDE image.
+The build writes `os-image/packer/output-non-fde/nvke-node-non-fde-ubuntu-<VERSION>-amd64.qcow2`, where `<VERSION>` is the Ubuntu point release selected by `UBUNTU_RELEASE` in `os-image/packer/Makefile` (currently `26.04.1`). `ARCH=arm64` builds for an `arm64` host. The [FDE build instructions](https://github.com/dsx-ai-factory/nvke/blob/main/os-image/README.md#full-disk-encryption-fde-variant) cover `VARIANT=fde`, its passphrase settings and separate verification; the `boot-smoke` target above checks the non-FDE image.
 
-For a source-built EFI imager, see [Build qcow-imager.efi](../../os-image/efi/README.md#building) and its [compatibility limitations](../../os-image/efi/README.md#what-this-does-not-build). Its Makefile provides `make -C os-image/efi build-efi-x86` and `make -C os-image/efi build-efi-arm64`, which write `os-image/efi/output/x86_64/qcow-imager.efi` and `os-image/efi/output/aarch64/qcow-imager.efi`. Use an imager and script validated together for your NICo site; the source-built EFI is not interchangeable with the fleet imager.
+For a source-built EFI imager, see [Build qcow-imager.efi](https://github.com/dsx-ai-factory/nvke/blob/main/os-image/efi/README.md#building) and its [compatibility limitations](https://github.com/dsx-ai-factory/nvke/blob/main/os-image/efi/README.md#what-this-does-not-build). Its Makefile provides `make -C os-image/efi build-efi-x86` and `make -C os-image/efi build-efi-arm64`, which write `os-image/efi/output/x86_64/qcow-imager.efi` and `os-image/efi/output/aarch64/qcow-imager.efi`. Use an imager and script validated together for your NICo site; the source-built EFI is not interchangeable with the fleet imager.
 
 After building, [serve the boot artifacts over HTTP(S)](#serve-the-boot-artifacts-over-https), then [Prepare nodes](prepare-nodes.md) from the image. After installing the management plane, [register the image for provisioning](#register-the-image-for-provisioning).
 
@@ -77,7 +77,7 @@ For another object store or a web server, upload the same files and set `BOOT_BA
 
 Keep the final URLs for your site's validated iPXE script: the EFI URL is the chainload target, and the QCOW2 URL is an input to the imager. Keep the imager's required parameters and NICo's cloud-init datasource in that script. These URL assignments alone are not a complete imaging script.
 
-The repository includes an [iPXE template used by end-to-end tests](../../test/e2e/internal/nvke/nico_forge_ipxe.tmpl) that chains a separately supplied EFI imager and QCOW2 URL. It is a test template, not a complete, validated customer provisioning procedure. Use it only with an imager whose parameters match the script, and validate the pair on your target hardware; the [source-built EFI compatibility limitations](../../os-image/efi/README.md#what-this-does-not-build) explain why the available imagers are not interchangeable.
+The repository includes an [iPXE template used by end-to-end tests](https://github.com/dsx-ai-factory/nvke/blob/main/test/e2e/internal/nvke/nico_forge_ipxe.tmpl) that chains a separately supplied EFI imager and QCOW2 URL. It is a test template, not a complete, validated customer provisioning procedure. Use it only with an imager whose parameters match the script, and validate the pair on your target hardware; the [source-built EFI compatibility limitations](https://github.com/dsx-ai-factory/nvke/blob/main/os-image/efi/README.md#what-this-does-not-build) explain why the available imagers are not interchangeable.
 
 ### Verify the endpoint before provisioning
 
@@ -107,9 +107,9 @@ Create three YAML files that tell NVKE which hosted image to boot and what each 
 
 | Resource | What it holds |
 |---|---|
-| [`MachineImage`](../../cli/examples/machineimage.yaml) | Image metadata and boot instructions: operating system, architecture, build date, and an iPXE script pointing to the hosted boot files. The object stores no image bytes. |
-| [`ClusterRelease`](../../cli/examples/clusterrelease.yaml) | Control-plane node settings: a reference to the `MachineImage` and a cloud-init template to initialize each node. |
-| [`NodePoolRelease`](../../cli/examples/nodepoolrelease.yaml) | Worker node settings: a reference to the `MachineImage` and a cloud-init template to initialize each worker. |
+| [`MachineImage`](https://github.com/dsx-ai-factory/nvke/blob/main/cli/examples/machineimage.yaml) | Image metadata and boot instructions: operating system, architecture, build date, and an iPXE script pointing to the hosted boot files. The object stores no image bytes. |
+| [`ClusterRelease`](https://github.com/dsx-ai-factory/nvke/blob/main/cli/examples/clusterrelease.yaml) | Control-plane node settings: a reference to the `MachineImage` and a cloud-init template to initialize each node. |
+| [`NodePoolRelease`](https://github.com/dsx-ai-factory/nvke/blob/main/cli/examples/nodepoolrelease.yaml) | Worker node settings: a reference to the `MachineImage` and a cloud-init template to initialize each worker. |
 
 A control-plane node pool resolves its `release` to a `ClusterRelease`, and a worker node pool to a `NodePoolRelease`. This example gives all three resources one name and uses that name as the `release`. The `MachineImage` spec and each release's `machineImageRef` and `machineInit` are immutable once applied: to change an image or its user data, create resources with new names. To deprecate a release, use the CLI commands in [Retire a node configuration](#retire-a-node-configuration).
 

@@ -85,7 +85,7 @@ fails the cycle for that node even if renewal succeeded, and the message
 records it; it does not retain the cluster mutation lock, which only tracks
 unconfirmed renewal work. Nodes without kube-vip skip the drain, unless their
 node agent has a
-[control plane endpoint gate](../../agent/README.md#control-plane-endpoint-gate),
+[control plane endpoint gate](https://github.com/dsx-ai-factory/nvke/blob/main/agent/README.md#control-plane-endpoint-gate),
 which the drain closes and the restore opens. A cluster with
 a single control-plane node is renewed without the drain, since there is no
 other node for workers to fail over to. An agent that predates the drain RPCs

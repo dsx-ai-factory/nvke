@@ -7,7 +7,7 @@ This page describes how to confirm that the NVIDIA Kubernetes Engine (NVKE) mana
 ## Before you begin
 
 - You have installed the management plane with the `deploy/launchlayer` deploy path, as its [README](https://github.com/dsx-ai-factory/nvke/blob/main/deploy/launchlayer/README.md) describes. It is the install in [Install the management plane](install-management-plane.md), run with `--deploy-path deploy/launchlayer` and the inputs the README lists. It installs CAPLL in the `capll-system` namespace and writes the `launchlayer-credentials` Secret from the `launchLayer` section of the stack config.
-- Your SPIRE server and node images support DSX IMDS node attestation, as described in [Infrastructure Providers](../site-bootstrap/infrastructure-providers.md#launchlayer).
+- Your SPIRE server and node images support DSX IMDS node attestation, as described in [Infrastructure Providers](https://github.com/dsx-ai-factory/nvke/blob/main/docs/site-bootstrap/infrastructure-providers.md#launchlayer).
 - You have the management cluster kubeconfig, `<CLUSTER_NAME>.kubeconfig`, and `kubectl` on `PATH`. The kubeconfig must be able to read Secrets in the `capll-system` namespace.
 - `nvkectl` points at your management plane. With API authentication on, `nvkectl get providers` fails, as described in [Configure an infrastructure provider: NICo](provider-nico.md#before-you-begin); the steps give a `kubectl` alternative.
 - In LaunchLayer, you have an OAuth2 client for CAPLL, a site, an organization or an existing virtual private cloud (VPC), and the instance types and host OS profiles for the nodes.
