@@ -94,11 +94,12 @@ $defs:
         description: Deployment tool that nvkectl invokes to install the bundle on its target cluster.
         const: helmfile
       location:
-        description: OCI registry and repository without a tag or digest. For local development, use
+        description: OCI registry and repository without a tag or digest. The registry host must contain
+          a dot or a port, or be an IPv6 literal. For local development, use
           file:./ followed by the path to a .tar.gz archive relative to the install manifest file's directory.
         type: string
         anyOf:
-          - pattern: '^oci://([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*|\[[0-9A-Fa-f:]+\])(:[0-9]+)?(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)+$'
+          - pattern: '^oci://(([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+|\[[0-9A-Fa-f:]+\])(:[0-9]+)?|[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?:[0-9]+)(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)+$'
           - pattern: '^file:\./([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.tar\.gz$'
             not:
               pattern: '(^file:\./|/)\.{1,2}/'
