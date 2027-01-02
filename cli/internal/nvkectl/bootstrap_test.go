@@ -2919,7 +2919,7 @@ func TestRunBootstrapSiteFetchesBundlesBeforeKind(t *testing.T) {
 		want       string
 	}{
 		{name: "rejected signature", seed: repository + "@" + pin, signerKey: "operator.pub", cosignExit: "1", want: "verify signature"},
-		{name: "registry host without a dot in a dry run", seed: "registry/nvke/seed@" + pin, signerKey: "operator.pub", dryRun: true, want: "must contain a dot or a port"},
+		{name: "registry host without a dot in a dry run", seed: "registry/nvke/seed@" + pin, signerKey: "operator.pub", dryRun: true, want: "at '/spec/seedBundle/location': 'anyOf' failed"},
 		{name: "no signer key", seed: repository + "@" + pin, want: "a signed bundle requires the operator's Cosign public key"},
 	}
 	for _, tt := range tests {
